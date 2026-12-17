@@ -1,5 +1,6 @@
 import { cell } from './cell';
 import { fold, type Folded, startFold } from './fold';
+import { arrived, markUnsure, type Outbox, reconcile, withoutId } from './outbox';
 import {
 	type Action,
 	type Event,
@@ -28,11 +29,8 @@ export interface SessionState {
 	/** The project being shown. */
 	readonly repo?: string | undefined;
 	readonly folded?: Folded | undefined;
-	/**
-	 * Messages sent from this phone that have not yet opened a turn: a message
-	 * sent while one runs waits for it to end. Each goes when its turn starts.
-	 */
-	readonly outbox: readonly string[];
+	/** Messages sent from this phone that have not opened a turn yet. */
+	readonly outbox: Outbox;
 	/** Something went wrong that no button is waiting to hear about. */
 	readonly problem?: string | undefined;
 	/** The bridge speaks a newer wire than this app was built for. */
@@ -67,6 +65,8 @@ export interface Session {
 	readonly answer: (question: Question, key: string) => Promise<void>;
 	readonly take: () => Promise<void>;
 	readonly choose: (repo: string) => void;
+	/** Lets go of a message the app is unsure was sent. */
+	readonly dismiss: (id: number) => void;
 	/** The app came back to the screen or the network returned: check the link now. */
 	readonly wake: () => void;
 	readonly close: () => void;
@@ -83,21 +83,27 @@ const PROBE = 5_000;
 /** How long a new link may take to say hello before it is given up on. */
 const HELLO = 10_000;
 
+/** How long an attach must last before a failed engine is retried from the first wait again. */
+const SETTLED = 30_000;
+
+const NOT_CONNECTED = 'Not connected to your workstation.';
+const DROPPED = 'The connection dropped.';
+const UNSURE =
+	'The connection dropped while sending, so it may still arrive. Check the conversation before sending it again.';
+
 interface Waiter {
 	readonly resolve: () => void;
 	readonly reject: (error: Error) => void;
+	/** What a dropped link does to this action; it fails with the error returned. */
+	readonly dropped: () => Error;
 }
 
 const noop = (): void => undefined;
 
-/** How far back a fresh snapshot is searched for messages the outbox still holds. */
-const OUTBOX_LOOKBACK = 40;
+const backoff = (tries: number): number => Math.min(RETRY_FIRST * 2 ** tries, RETRY_LAST);
 
-/** The list without the first copy of `text`. */
-const without = (list: readonly string[], text: string | undefined): readonly string[] => {
-	const at = list.indexOf(text ?? '');
-	return at < 0 ? list : list.toSpliced(at, 1);
-};
+const messageOf = (error: unknown): string =>
+	error instanceof Error ? error.message : String(error);
 
 const pick = (
 	repos: readonly Repo[],
@@ -115,6 +121,14 @@ const attachFor = (repo: string, folded: Folded | undefined): Action => {
 		: { type: 'session.attach', repo, epoch, last_seq: seq };
 };
 
+const parse = (data: string): Frame | undefined => {
+	try {
+		return JSON.parse(data) as Frame;
+	} catch {
+		return undefined;
+	}
+};
+
 export const createSession = (ports: Ports): Session => {
 	const current = cell<SessionState>({
 		status: 'connecting',
@@ -127,10 +141,19 @@ export const createSession = (ports: Ports): Session => {
 	const link = cell<Link | undefined>(undefined);
 	const generation = cell(0);
 	const refs = cell(0);
+	const outgoing = cell(0);
 	const retries = cell(0);
+	/** Attaches in a row that ended with the engine stopping or refusing. */
+	const failures = cell(0);
+	/** An attach is on its way: gaps and catch-ups wait for its answer. */
+	const attaching = cell(false);
+	/** The latest attach's ref; its answer ends `attaching`, and an older one's changes nothing. */
+	const attachRef = cell('');
 	const chosen = cell<string | undefined>(undefined);
 	const closed = cell(false);
 	const cancelRetry = cell(noop);
+	const cancelReattach = cell(noop);
+	const cancelSettled = cell(noop);
 	const cancelHeartbeat = cell(noop);
 	const cancelProbe = cell(noop);
 	/** Opening a link, which losing one calls before it is defined. */
@@ -143,6 +166,8 @@ export const createSession = (ports: Ports): Session => {
 		});
 	};
 
+	const online = (): boolean => current.current.status === 'online' && link.current !== undefined;
+
 	const nextRef = (): string => {
 		refs.current += 1;
 		return `r${String(refs.current)}`;
@@ -153,13 +178,17 @@ export const createSession = (ports: Ports): Session => {
 	};
 
 	/** Sends an action and settles when the bridge answers its ref. */
-	const request = (action: Action): Promise<void> => {
-		if (current.current.status !== 'online' || link.current === undefined) {
-			return Promise.reject(new Error('Not connected to your workstation.'));
+	const request = (
+		action: Action,
+		dropped = () => new Error(DROPPED),
+		given?: string
+	): Promise<void> => {
+		if (!online()) {
+			return Promise.reject(new Error(NOT_CONNECTED));
 		}
-		const ref = nextRef();
+		const ref = given ?? nextRef();
 		return new Promise<void>((resolve, reject) => {
-			waiters.set(ref, { resolve, reject });
+			waiters.set(ref, { resolve, reject, dropped });
 			send({ ...action, ref });
 		});
 	};
@@ -170,6 +199,9 @@ export const createSession = (ports: Ports): Session => {
 			return false;
 		}
 		waiters.delete(ref);
+		if (ref === attachRef.current) {
+			attaching.current = false;
+		}
 		if (error === undefined) {
 			waiter.resolve();
 			return true;
@@ -178,31 +210,61 @@ export const createSession = (ports: Ports): Session => {
 		return true;
 	};
 
-	const failAll = (message: string): void => {
+	const failAll = (): void => {
 		const pending = [...waiters.values()];
 		waiters.clear();
 		pending.forEach((waiter) => {
-			waiter.reject(new Error(message));
+			waiter.reject(waiter.dropped());
 		});
 	};
 
-	const attach = (repo: string): void => {
+	/** Tries the attach again after the next wait, unless the app moved on first. */
+	const retryAttach = (repo: string): void => {
+		cancelReattach.current();
+		const wait = backoff(failures.current);
+		failures.current += 1;
+		cancelReattach.current = ports.setTimer(() => {
+			if (online() && current.current.repo === repo) {
+				attach.current(repo);
+			}
+		}, wait);
+	};
+
+	const attachTo = (repo: string): void => {
+		cancelReattach.current();
+		cancelSettled.current();
 		const { folded } = current.current;
 		const keep = current.current.repo === repo ? folded : undefined;
 		if (keep === undefined) {
 			update({ repo, folded: undefined, outbox: [] });
 		}
-		request(attachFor(repo, keep)).catch((error: unknown) => {
-			if (current.current.repo === repo) {
-				update({ problem: error instanceof Error ? error.message : String(error) });
+		attaching.current = true;
+		const ref = nextRef();
+		attachRef.current = ref;
+		request(attachFor(repo, keep), undefined, ref).then(
+			() => {
+				if (ref !== attachRef.current) {
+					return;
+				}
+				cancelSettled.current = ports.setTimer(() => {
+					failures.current = 0;
+				}, SETTLED);
+			},
+			(error: unknown) => {
+				if (ref !== attachRef.current || current.current.repo !== repo || !online()) {
+					return;
+				}
+				update({ problem: messageOf(error) });
+				retryAttach(repo);
 			}
-		});
+		);
 	};
+	const attach = cell(attachTo);
 
 	const reattach = (): void => {
 		const { repo } = current.current;
-		if (repo !== undefined) {
-			attach(repo);
+		if (repo !== undefined && !attaching.current) {
+			attachTo(repo);
 		}
 	};
 
@@ -224,15 +286,9 @@ export const createSession = (ports: Ports): Session => {
 		if (repo !== undefined && repo !== current.current.repo) {
 			return;
 		}
-		const said = new Set(
-			snapshot.history
-				.slice(-OUTBOX_LOOKBACK)
-				.filter((entry) => entry.role === 'user')
-				.map((entry) => entry.text)
-		);
 		update({
 			folded: startFold(snapshot),
-			outbox: current.current.outbox.filter((text) => !said.has(text)),
+			outbox: reconcile(current.current.outbox, snapshot.history),
 			problem: undefined,
 		});
 	};
@@ -253,7 +309,7 @@ export const createSession = (ports: Ports): Session => {
 			folded: fold(folded, event),
 			outbox:
 				event.kind === 'said'
-					? without(current.current.outbox, event.text)
+					? arrived(current.current.outbox, event.text)
 					: current.current.outbox,
 		});
 	};
@@ -261,8 +317,15 @@ export const createSession = (ports: Ports): Session => {
 	const onError = (frame: Extract<Frame, Readonly<{ type: 'error' }>>): void => {
 		const message = frame.message ?? 'The bridge refused that.';
 		const answered = settle(frame.ref, new Error(message));
-		if (frame.code === 'resync' || frame.code === 'engine_stopped') {
+		if (frame.code === 'resync') {
 			reattach();
+			return;
+		}
+		if (frame.code === 'engine_stopped') {
+			const { repo } = current.current;
+			if (repo !== undefined && !answered) {
+				retryAttach(repo);
+			}
 			return;
 		}
 		if (!answered) {
@@ -284,13 +347,13 @@ export const createSession = (ports: Ports): Session => {
 		});
 		beat();
 		if (repo !== undefined) {
-			attach(repo);
+			attachTo(repo);
 		}
 	};
 
 	const receive = (data: string): void => {
-		const frame = JSON.parse(data) as Frame;
-		switch (frame.type) {
+		const frame = parse(data);
+		switch (frame?.type) {
 			case 'hello':
 				onHello(frame);
 				return;
@@ -310,6 +373,8 @@ export const createSession = (ports: Ports): Session => {
 			case 'pong':
 				cancelProbe.current();
 				return;
+			case undefined:
+				return;
 		}
 	};
 
@@ -317,14 +382,17 @@ export const createSession = (ports: Ports): Session => {
 	const lost = (): void => {
 		link.current = undefined;
 		generation.current += 1;
+		attaching.current = false;
 		cancelHeartbeat.current();
 		cancelProbe.current();
-		failAll('The connection dropped.');
+		cancelReattach.current();
+		cancelSettled.current();
+		failAll();
 		update({ status: 'offline' });
 		if (closed.current) {
 			return;
 		}
-		const wait = Math.min(RETRY_FIRST * 2 ** retries.current, RETRY_LAST);
+		const wait = backoff(retries.current);
 		retries.current += 1;
 		cancelRetry.current = ports.setTimer(reopen.current, wait);
 	};
@@ -350,19 +418,23 @@ export const createSession = (ports: Ports): Session => {
 		update({ status: 'connecting' });
 		cancelProbe.current();
 		cancelProbe.current = ports.setTimer(drop, HELLO);
-		link.current = ports.connect({
-			open: noop,
-			message: (data) => {
-				if (live()) {
-					receive(data);
-				}
-			},
-			close: () => {
-				if (live()) {
-					lost();
-				}
-			},
-		});
+		try {
+			link.current = ports.connect({
+				open: noop,
+				message: (data) => {
+					if (live()) {
+						receive(data);
+					}
+				},
+				close: () => {
+					if (live()) {
+						lost();
+					}
+				},
+			});
+		} catch {
+			lost();
+		}
 	};
 	reopen.current = open;
 
@@ -376,13 +448,25 @@ export const createSession = (ports: Ports): Session => {
 				listeners.delete(listener);
 			};
 		},
-		submit: (text, mode) => {
-			const sent = request({ type: 'turn.submit', text, mode });
-			if (current.current.status === 'online') {
-				update({ outbox: [...current.current.outbox, text] });
+		submit: (words, mode) => {
+			const text = words.trim();
+			if (text === '') {
+				return Promise.reject(new Error('There is nothing to send.'));
 			}
-			return sent.catch((error: unknown) => {
-				update({ outbox: without(current.current.outbox, text) });
+			if (!online()) {
+				return Promise.reject(new Error(NOT_CONNECTED));
+			}
+			outgoing.current += 1;
+			const id = outgoing.current;
+			update({ outbox: [...current.current.outbox, { id, text, unsure: false }] });
+			const dropped = (): Error => {
+				update({ outbox: markUnsure(current.current.outbox, id) });
+				return new Error(UNSURE);
+			};
+			return request({ type: 'turn.submit', text, mode }, dropped).catch((error: unknown) => {
+				if (current.current.outbox.some((sent) => sent.id === id && !sent.unsure)) {
+					update({ outbox: withoutId(current.current.outbox, id) });
+				}
 				throw error;
 			});
 		},
@@ -398,9 +482,13 @@ export const createSession = (ports: Ports): Session => {
 		choose: (repo) => {
 			chosen.current = repo;
 			ports.remember(repo);
-			if (current.current.status === 'online') {
-				attach(repo);
+			failures.current = 0;
+			if (online()) {
+				attachTo(repo);
 			}
+		},
+		dismiss: (id) => {
+			update({ outbox: withoutId(current.current.outbox, id) });
 		},
 		wake: () => {
 			if (closed.current) {

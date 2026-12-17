@@ -37,9 +37,11 @@ export const App = ({ session }: AppProps) => {
 				</p>
 			) : (
 				<Conversation
+					first={state.folded?.dropped ?? 0}
 					history={snap.history}
 					outbox={state.outbox}
 					truncated={snap.truncated === true}
+					onDismiss={session.dismiss}
 				/>
 			)}
 			<Questions questions={snap?.questions ?? []} onAnswer={session.answer} />

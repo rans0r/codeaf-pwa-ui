@@ -14,8 +14,13 @@ export const bench = (remembered?: string) => {
 	const timers: { at: number; run: () => void; live: boolean }[] = [];
 	const saved: string[] = [];
 	let now = 0;
+	let failing = false;
 	const ports: Ports = {
 		connect: (handlers) => {
+			if (failing) {
+				failing = false;
+				throw new Error('no sockets today');
+			}
 			const link = { handlers, sent: [] as Action[], closed: false };
 			links.push(link);
 			return {
@@ -56,6 +61,10 @@ export const bench = (remembered?: string) => {
 			last().handlers.message(JSON.stringify(frame));
 		},
 		sent: () => last().sent,
+		/** The next socket fails to open. */
+		failNext: () => {
+			failing = true;
+		},
 		advance: (ms: number) => {
 			now += ms;
 			for (const timer of [...timers].sort((a, b) => a.at - b.at)) {

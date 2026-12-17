@@ -11,6 +11,10 @@ pnpm dev          # Vite on :5173, proxying /ws, /api and /healthz to a bridge o
 
 Point the dev server at another bridge with `CODEAF_BRIDGE=http://host:port pnpm dev`.
 
+## Browsers
+
+The app targets Safari on iOS 16.4 or newer and current Chrome on Android, installed to the home screen. It uses `Array.prototype.with` and `toSpliced`, which older Safari lacks.
+
 ## The gate
 
 Run what CI runs before every push:
@@ -51,5 +55,5 @@ The `codeaf pwa` bridge serves `dist/`. It must send `sw.js`, `index.html` and `
 
 ## The bridge's contract
 
-`src/lib/protocol.ts` mirrors `internal/pwabridge/protocol.go` in [rans0r/codeaf-pwa-fork](https://github.com/rans0r/codeaf-pwa-fork), and `src/lib/fold.ts` folds events the way `fold.go` does there. `src/lib/testdata/fold.json` is a copy of the bridge's `internal/pwabridge/testdata/fold.json`: both sides run the same cases. When the bridge changes either, copy the fixture across and make the tests pass here too.
+`src/lib/protocol.ts` mirrors `internal/pwabridge/protocol.go` in [rans0r/codeaf-pwa-fork](https://github.com/rans0r/codeaf-pwa-fork), and `src/lib/fold.ts` folds events the way `fold.go` does there. `src/lib/testdata/fold.json` is a copy of the bridge's `internal/pwabridge/testdata/fold.json`: both sides run the same cases. When the bridge changes either, copy the fixture across unchanged (Prettier leaves it alone, so `cmp` can check it) and make the tests pass here too.
 

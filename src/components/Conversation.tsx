@@ -1,3 +1,4 @@
+import type { Outbox } from '@/lib/outbox';
 import type { Entry } from '@/lib/protocol';
 
 const ToolRow = ({ entry }: Readonly<{ entry: Entry }>) => {
@@ -48,7 +49,7 @@ const Row = ({ entry }: Readonly<{ entry: Entry }>) => {
 			return <p className="text-center text-sm text-slate-400">{entry.text}</p>;
 		case 'error':
 			return (
-				<p className="rounded-lg bg-rose-950 px-3 py-2 text-sm text-rose-200" role="alert">
+				<p className="rounded-lg bg-rose-950 px-3 py-2 text-sm text-rose-200">
 					{entry.text}
 				</p>
 			);
@@ -58,8 +59,11 @@ const Row = ({ entry }: Readonly<{ entry: Entry }>) => {
 interface ConversationProps {
 	readonly history: readonly Entry[];
 	readonly truncated: boolean;
+	/** How many rows were trimmed before the first, so each row keeps its key. */
+	readonly first: number;
 	/** Messages sent from here that have not opened a turn yet. */
-	readonly outbox: readonly string[];
+	readonly outbox: Outbox;
+	readonly onDismiss: (id: number) => void;
 }
 
 /**
@@ -67,9 +71,17 @@ interface ConversationProps {
  * stays scrolled to the newest row as text streams in, with no code to keep it
  * there.
  */
-export const Conversation = ({ history, truncated, outbox }: ConversationProps) => (
+export const Conversation = ({
+	history,
+	truncated,
+	first,
+	outbox,
+	onDismiss,
+}: ConversationProps) => (
 	<section
 		aria-label="Conversation"
+		aria-relevant="additions"
+		role="log"
 		className="flex flex-1 flex-col-reverse overflow-y-auto overscroll-contain px-4 py-3"
 	>
 		<div className="flex flex-col gap-3">
@@ -79,18 +91,31 @@ export const Conversation = ({ history, truncated, outbox }: ConversationProps) 
 				</p>
 			) : null}
 			{history.map((entry, index) => (
-				// Rows only ever append or change in place, so a row's place is its identity.
-				<Row entry={entry} key={index} />
+				<Row entry={entry} key={first + index} />
 			))}
-			{outbox.map((text, index) => (
-				<p
-					className="ml-10 self-end rounded-2xl rounded-br-sm border border-dashed border-sky-700 px-4 py-2 whitespace-pre-wrap text-slate-300"
-					// The same words can wait twice, so the place tells them apart.
-					key={`${String(index)}:${text}`}
+			{outbox.map((outgoing) => (
+				<div
+					className="ml-10 self-end rounded-2xl rounded-br-sm border border-dashed border-sky-700 px-4 py-2 text-slate-300"
+					key={`out-${String(outgoing.id)}`}
 				>
-					{text}
-					<span className="block text-xs text-slate-400">Waiting to send</span>
-				</p>
+					<p className="whitespace-pre-wrap">{outgoing.text}</p>
+					{outgoing.unsure ? (
+						<p className="flex items-center gap-2 text-xs text-amber-300">
+							May not have been sent
+							<button
+								className="min-h-11 px-2 text-slate-300 underline"
+								type="button"
+								onClick={() => {
+									onDismiss(outgoing.id);
+								}}
+							>
+								Dismiss
+							</button>
+						</p>
+					) : (
+						<p className="text-xs text-slate-400">Waiting to send</p>
+					)}
+				</div>
 			))}
 		</div>
 	</section>

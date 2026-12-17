@@ -20,6 +20,8 @@ export interface Folded {
 	readonly snap: Snapshot;
 	/** The index of the assistant or reasoning row still receiving text, or -1. */
 	readonly open: number;
+	/** How many rows were trimmed from the front, so a row keeps its number as rows go. */
+	readonly dropped: number;
 }
 
 const encoder = new TextEncoder();
@@ -55,13 +57,15 @@ const trim = (folded: Folded): Folded => {
 	return {
 		snap: { ...folded.snap, history: folded.snap.history.slice(over), truncated: true },
 		open: folded.open >= 0 ? folded.open - over : -1,
+		dropped: folded.dropped + over,
 	};
 };
 
 /** A conversation starting from a snapshot. */
-export const startFold = (snap: Snapshot): Folded => trim({ snap, open: -1 });
+export const startFold = (snap: Snapshot): Folded => trim({ snap, open: -1, dropped: 0 });
 
 const withSnap = (folded: Folded, change: Partial<Snapshot>, open = folded.open): Folded => ({
+	...folded,
 	snap: { ...folded.snap, ...change },
 	open,
 });

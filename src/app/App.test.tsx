@@ -49,7 +49,7 @@ describe('App', () => {
 
 	it('shows the conversation and sends a message', async () => {
 		const b = attached();
-		const conversation = screen.getByRole('region', { name: 'Conversation' });
+		const conversation = screen.getByRole('log', { name: 'Conversation' });
 		expect(within(conversation).getByText('fix the test')).toBeInTheDocument();
 		expect(within(conversation).getByText('Fixed.')).toBeInTheDocument();
 		expect(within(conversation).getByText('bash')).toBeInTheDocument();
@@ -75,7 +75,8 @@ describe('App', () => {
 		act(() => {
 			b.last().handlers.close();
 		});
-		expect(await screen.findByText('The connection dropped.')).toBeInTheDocument();
+		expect(await screen.findByText(/may still arrive/)).toBeInTheDocument();
+		expect(screen.getByText('May not have been sent')).toBeInTheDocument();
 		expect(screen.getByLabelText('Message')).toHaveValue('hello');
 	});
 
@@ -183,5 +184,48 @@ describe('App', () => {
 		});
 		expect(screen.getByText(/newer codeaf pwa/)).toBeInTheDocument();
 		expect(screen.getByRole('heading', { name: 'a' })).toBeInTheDocument();
+	});
+
+	it('keeps what was typed while a message was on its way, and lets Stop through meanwhile', async () => {
+		const b = attached();
+		act(() => {
+			b.say({
+				type: 'event',
+				repo: '/w/beta',
+				event: { seq: 2, kind: 'text', text: ' More.' },
+			});
+		});
+		const box = screen.getByLabelText('Message');
+		fireEvent.change(box, { target: { value: 'first' } });
+		fireEvent.keyDown(box, { key: 'Enter', ctrlKey: true });
+		expect(b.sent().at(-1)).toMatchObject({
+			type: 'turn.submit',
+			text: 'first',
+			mode: 'steer',
+		});
+		fireEvent.change(box, { target: { value: 'second' } });
+		fireEvent.click(screen.getByRole('button', { name: 'Stop' }));
+		expect(b.sent().at(-1)).toMatchObject({ type: 'turn.cancel' });
+		act(() => {
+			b.say({ type: 'ack', ref: 'r2' });
+			b.say({ type: 'ack', ref: 'r3' });
+		});
+		await waitFor(() => {
+			expect(screen.getByRole('button', { name: 'Steer' })).toBeEnabled();
+		});
+		expect(box).toHaveValue('second');
+		fireEvent.keyDown(box, { key: 'Enter' });
+		expect(b.sent()).toHaveLength(3);
+	});
+
+	it('lets go of a message that may not have been sent', async () => {
+		const b = attached();
+		fireEvent.change(screen.getByLabelText('Message'), { target: { value: 'hello' } });
+		fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+		act(() => {
+			b.last().handlers.close();
+		});
+		fireEvent.click(await screen.findByRole('button', { name: 'Dismiss' }));
+		expect(screen.queryByText('May not have been sent')).not.toBeInTheDocument();
 	});
 });

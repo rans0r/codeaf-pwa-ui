@@ -19,20 +19,23 @@ export const Header = ({ state, onChoose }: HeaderProps) => {
 		<header className="flex items-center gap-3 border-b border-slate-800 px-4 pt-[max(0.75rem,env(safe-area-inset-top))] pb-3">
 			<div className="min-w-0 flex-1">
 				{state.repos.length > 1 ? (
-					<select
-						aria-label="Project"
-						className="min-h-11 max-w-full truncate rounded-md bg-slate-900 px-2 text-base font-semibold"
-						value={state.repo ?? ''}
-						onChange={(change) => {
-							onChoose(change.target.value);
-						}}
-					>
-						{state.repos.map((repo) => (
-							<option key={repo.path} value={repo.path}>
-								{repo.name}
-							</option>
-						))}
-					</select>
+					<>
+						<h1 className="sr-only">CodeAF</h1>
+						<select
+							aria-label="Project"
+							className="min-h-11 max-w-full truncate rounded-md bg-slate-900 px-2 text-base font-semibold"
+							value={state.repo ?? ''}
+							onChange={(change) => {
+								onChoose(change.target.value);
+							}}
+						>
+							{state.repos.map((repo) => (
+								<option key={repo.path} value={repo.path}>
+									{repo.name}
+								</option>
+							))}
+						</select>
+					</>
 				) : (
 					<h1 className="truncate text-base font-semibold">{shown?.name ?? 'CodeAF'}</h1>
 				)}

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useId, useState } from 'react';
 
 import type { Question } from '@/lib/protocol';
 
@@ -14,6 +14,7 @@ const Card = ({
 	question: Question;
 	onAnswer: QuestionsProps['onAnswer'];
 }>) => {
+	const heading = useId();
 	const [busy, setBusy] = useState(false);
 	const [problem, setProblem] = useState<string>();
 	const choose = (key: string): void => {
@@ -31,10 +32,12 @@ const Card = ({
 	};
 	return (
 		<article
-			aria-label={question.head}
+			aria-labelledby={heading}
 			className="rounded-xl border border-amber-700/60 bg-amber-950/40 p-3"
 		>
-			<h2 className="font-semibold">{question.head}</h2>
+			<h2 className="font-semibold" id={heading}>
+				{question.head}
+			</h2>
 			{question.reason === undefined ? null : (
 				<p className="text-sm text-slate-300">{question.reason}</p>
 			)}

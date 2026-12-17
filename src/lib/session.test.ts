@@ -75,7 +75,29 @@ describe('session', () => {
 		expect(b.sent()).toEqual([
 			{ type: 'session.attach', repo: '/w/beta', epoch: 'e1', last_seq: 3, ref: 'r3' },
 		]);
-		return expect(pending).rejects.toThrow('The connection dropped.');
+		expect(b.session.state().outbox).toEqual([{ id: 1, text: 'go', unsure: true }]);
+		return expect(pending).rejects.toThrow('may still arrive');
+	});
+
+	it('lets go of a message it is unsure about when it arrives or is dismissed', async () => {
+		const b = bench();
+		b.say(hello);
+		b.say({ type: 'state.snapshot', ref: 'r1', repo: '/w/beta', snapshot: snapshot() });
+		const first = b.session.submit('one', 'send').catch(() => undefined);
+		const second = b.session.submit('two', 'send').catch(() => undefined);
+		const stopped = b.session.stop();
+		b.last().handlers.close();
+		await first;
+		await second;
+		await expect(stopped).rejects.toThrow('The connection dropped.');
+		expect(b.session.state().outbox.map((sent) => sent.unsure)).toEqual([true, true]);
+		b.advance(500);
+		b.say(hello);
+		b.say({ type: 'ack', ref: 'r5' });
+		b.say({ type: 'event', repo: '/w/beta', event: { seq: 4, kind: 'said', text: 'one' } });
+		expect(b.session.state().outbox).toEqual([{ id: 2, text: 'two', unsure: true }]);
+		b.session.dismiss(2);
+		expect(b.session.state().outbox).toEqual([]);
 	});
 
 	it('ignores a closed link once a newer one is open', () => {
@@ -164,10 +186,72 @@ describe('session', () => {
 		b.say(hello);
 		b.say({ type: 'state.snapshot', ref: 'r1', repo: '/w/beta', snapshot: snapshot() });
 		b.say({ type: 'error', repo: '/w/beta', code: 'resync', message: 'catching up' });
+		b.say({ type: 'error', repo: '/w/beta', code: 'resync', message: 'catching up' });
+		expect(b.sent()).toHaveLength(2);
 		expect(b.sent().at(-1)).toMatchObject({ type: 'session.attach', epoch: 'e1', last_seq: 3 });
+		b.say({ type: 'ack', ref: 'r2' });
 		b.say({ type: 'error', repo: '/w/beta', code: 'engine_stopped', message: 'stopped' });
+		expect(b.sent()).toHaveLength(2);
+		b.advance(500);
 		expect(b.sent()).toHaveLength(3);
 		expect(b.session.state().problem).toBeUndefined();
+	});
+
+	it('waits longer each time the engine stops again, and starts over once it stays up', () => {
+		const b = bench();
+		b.say(hello);
+		const stop = (ref: string) => {
+			b.say({ type: 'state.snapshot', ref, repo: '/w/beta', snapshot: snapshot() });
+			b.say({ type: 'error', repo: '/w/beta', code: 'engine_stopped', message: 'stopped' });
+		};
+		stop('r1');
+		b.advance(500);
+		expect(b.sent()).toHaveLength(2);
+		stop('r2');
+		b.advance(999);
+		expect(b.sent()).toHaveLength(2);
+		b.advance(1);
+		expect(b.sent()).toHaveLength(3);
+		b.say({ type: 'state.snapshot', ref: 'r3', repo: '/w/beta', snapshot: snapshot() });
+		b.advance(30_000);
+		b.say({ type: 'error', repo: '/w/beta', code: 'engine_stopped', message: 'stopped' });
+		b.advance(500);
+		expect(b.sent()).toHaveLength(4);
+	});
+
+	it('tries a refused attach again after a wait', () => {
+		const b = bench();
+		b.say(hello);
+		b.say({ type: 'error', ref: 'r1', repo: '/w/beta', code: 'failed', message: 'no engine' });
+		return Promise.resolve().then(() => {
+			expect(b.session.state().problem).toBe('no engine');
+			b.advance(500);
+			expect(b.sent()).toEqual([
+				{ type: 'session.attach', repo: '/w/beta', ref: 'r1' },
+				{ type: 'session.attach', repo: '/w/beta', ref: 'r2' },
+			]);
+		});
+	});
+
+	it('sends one catch-up for a gap, however many events follow it', () => {
+		const b = bench();
+		b.say(hello);
+		b.say({ type: 'state.snapshot', ref: 'r1', repo: '/w/beta', snapshot: snapshot() });
+		for (const seq of [6, 7, 8, 9]) {
+			b.say({ type: 'event', repo: '/w/beta', event: { seq, kind: 'text', text: 'x' } });
+		}
+		expect(b.sent()).toHaveLength(2);
+	});
+
+	it('keeps trying when opening a socket throws, and skips frames it cannot read', () => {
+		const b = bench();
+		b.last().handlers.message('not json');
+		b.failNext();
+		b.last().handlers.close();
+		b.advance(500);
+		expect(b.session.state().status).toBe('offline');
+		b.advance(1000);
+		expect(b.session.state().status).toBe('connecting');
 	});
 
 	it('switches projects, remembers the choice and starts the new one fresh', async () => {
@@ -219,26 +303,49 @@ describe('session', () => {
 			repo: '/w/beta',
 			snapshot: snapshot({ running: true }),
 		});
-		const queued = b.session.submit('next', 'queue');
+		const texts = () => b.session.state().outbox.map((sent) => sent.text);
+		await expect(b.session.submit('  \n', 'send')).rejects.toThrow('nothing to send');
+		const queued = b.session.submit('next \n', 'queue');
 		const again = b.session.submit('next', 'queue');
-		const refused = b.session.submit('nope', 'send');
-		expect(b.session.state().outbox).toEqual(['next', 'next', 'nope']);
+		const refused = b.session.submit('next', 'send');
+		expect(b.sent().at(-3)).toMatchObject({ text: 'next' });
+		expect(texts()).toEqual(['next', 'next', 'next']);
 		b.say({ type: 'ack', ref: 'r2' });
 		b.say({ type: 'ack', ref: 'r3' });
 		b.say({ type: 'error', ref: 'r4', message: 'refused' });
 		await queued;
 		await again;
 		await expect(refused).rejects.toThrow('refused');
-		expect(b.session.state().outbox).toEqual(['next', 'next']);
+		expect(b.session.state().outbox.map((sent) => sent.id)).toEqual([1, 2]);
 		b.say({ type: 'event', repo: '/w/beta', event: { seq: 4, kind: 'said', text: 'next' } });
-		expect(b.session.state().outbox).toEqual(['next']);
+		expect(b.session.state().outbox.map((sent) => sent.id)).toEqual([2]);
 		b.say({ type: 'error', repo: '/w/beta', code: 'resync', message: 'catching up' });
 		b.say({
 			type: 'state.snapshot',
 			ref: 'r5',
 			repo: '/w/beta',
-			snapshot: snapshot({ seq: 6, history: [{ role: 'user', text: 'next' }] }),
+			snapshot: snapshot({ seq: 6, history: [{ role: 'user', text: 'other' }] }),
 		});
-		expect(b.session.state().outbox).toEqual([]);
+		expect(texts()).toEqual(['next']);
+		b.say({ type: 'error', repo: '/w/beta', code: 'resync', message: 'catching up' });
+		b.say({
+			type: 'state.snapshot',
+			ref: 'r6',
+			repo: '/w/beta',
+			snapshot: snapshot({ seq: 7, history: [{ role: 'user', text: 'next' }] }),
+		});
+		expect(texts()).toEqual([]);
+	});
+
+	it('does not drop a queued copy when the same words fail to send', async () => {
+		const b = bench();
+		b.say(hello);
+		b.say({ type: 'state.snapshot', ref: 'r1', repo: '/w/beta', snapshot: snapshot() });
+		const queued = b.session.submit('continue', 'queue');
+		b.say({ type: 'ack', ref: 'r2' });
+		await queued;
+		b.last().handlers.close();
+		await expect(b.session.submit('continue', 'queue')).rejects.toThrow('Not connected');
+		expect(b.session.state().outbox).toEqual([{ id: 1, text: 'continue', unsure: false }]);
 	});
 });
