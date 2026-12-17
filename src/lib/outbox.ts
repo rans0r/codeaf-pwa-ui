@@ -29,15 +29,22 @@ export const arrived = (outbox: Outbox, text: string | undefined): Outbox => {
  * The outbox after a fresh snapshot. Messages open turns in the order they
  * were sent, so the ones that arrived are the oldest few, and they are the
  * newest things a person said there: the longest such run is taken away.
- * A snapshot means the events in between were missed, so the rest may have
- * arrived among them or may still be queued: they are marked unsure, and a
- * later \`said\` still lets them go.
+ * The rest wait on, unless the snapshot cannot settle them: if the bridge
+ * restarted (`restarted`), its queue is gone; if older rows were trimmed
+ * (`truncated`) or the words appear further back, the message may have
+ * arrived among the missed events. Those are marked unsure, and a later
+ * `said` still lets them go.
  *
  * Words alone cannot tell a message from an earlier one with the same words,
  * so a "continue" sent right after another "continue" can be taken for
  * arrived. The bridge does not yet say which send opened a turn.
  */
-export const reconcile = (outbox: Outbox, history: readonly Entry[]): Outbox => {
+export const reconcile = (
+	outbox: Outbox,
+	history: readonly Entry[],
+	restarted: boolean,
+	truncated: boolean
+): Outbox => {
 	const said = history.filter((entry) => entry.role === 'user').map((entry) => entry.text);
 	const longest = outbox
 		.map((_, index) => outbox.length - index)
@@ -47,7 +54,10 @@ export const reconcile = (outbox: Outbox, history: readonly Entry[]): Outbox => 
 				.every((outgoing, index) => said.at(index - count) === outgoing.text)
 		);
 	const left = outbox.slice(longest ?? 0);
-	return left.map((outgoing) => ({ ...outgoing, unsure: true }));
+	return left.map((outgoing) => ({
+		...outgoing,
+		unsure: outgoing.unsure || restarted || truncated || said.includes(outgoing.text),
+	}));
 };
 
 export const withoutId = (outbox: Outbox, id: number): Outbox =>

@@ -9,22 +9,32 @@ const outbox = [
 	{ id: 1, text: 'continue', unsure: false },
 	{ id: 2, text: 'fix it', unsure: false },
 ];
+const unsure = outbox.map((outgoing) => ({ ...outgoing, unsure: true }));
 
 describe('reconcile', () => {
 	it('lets go of the oldest sends that end the history, in order', () => {
-		expect(reconcile(outbox, [user('continue'), reply])).toEqual([
-			{ ...outbox[1], unsure: true },
-		]);
-		expect(reconcile(outbox, [user('continue'), reply, user('fix it')])).toEqual([]);
-	});
-
-	it('keeps a send whose words only appear before the latest user row, as unsure', () => {
-		expect(reconcile(outbox, [user('continue'), reply, user('something else')])).toEqual(
-			outbox.map((outgoing) => ({ ...outgoing, unsure: true }))
+		expect(reconcile(outbox, [user('continue'), reply], false, false)).toEqual([outbox[1]]);
+		expect(reconcile(outbox, [user('continue'), reply, user('fix it')], false, false)).toEqual(
+			[]
 		);
 	});
 
-	it('marks what is left unsure, since the events in between were missed', () => {
-		expect(reconcile(outbox, [user('continue')])).toEqual([{ ...outbox[1], unsure: true }]);
+	it('keeps a send still queued behind a running turn as waiting', () => {
+		expect(reconcile(outbox, [user('earlier'), reply], false, false)).toEqual(outbox);
+	});
+
+	it('marks a send unsure when its words appear before the latest user row', () => {
+		expect(
+			reconcile(outbox, [user('continue'), reply, user('something else')], false, false)
+		).toEqual([unsure[0], outbox[1]]);
+	});
+
+	it('marks what is left unsure when the bridge restarted or rows were trimmed', () => {
+		expect(reconcile(outbox, [user('continue')], true, false)).toEqual([unsure[1]]);
+		expect(reconcile(outbox, [], false, true)).toEqual(unsure);
+	});
+
+	it('keeps a send unsure once it is unsure', () => {
+		expect(reconcile(unsure, [], false, false)).toEqual(unsure);
 	});
 });

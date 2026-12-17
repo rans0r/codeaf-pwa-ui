@@ -295,9 +295,15 @@ export const createSession = (ports: Ports): Session => {
 		if (repo !== undefined && repo !== current.current.repo) {
 			return;
 		}
+		const before = current.current.folded?.snap.epoch;
 		update({
 			folded: startFold(snapshot),
-			outbox: reconcile(current.current.outbox, snapshot.history),
+			outbox: reconcile(
+				current.current.outbox,
+				snapshot.history,
+				before !== undefined && before !== snapshot.epoch,
+				snapshot.truncated === true
+			),
 			problem: undefined,
 		});
 	};
