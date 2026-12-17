@@ -1,5 +1,22 @@
+import { memo } from 'react';
+
+import { DiffView } from '@/components/DiffView';
+import { Markdown } from '@/components/Markdown';
+import { looksLikeDiff } from '@/lib/diff';
 import type { Outbox } from '@/lib/outbox';
 import type { Entry } from '@/lib/protocol';
+
+/** A tool's output: a diff line by line when it reads as one, else plain text. */
+const ToolOutputBody = ({ text }: Readonly<{ text: string }>) =>
+	looksLikeDiff(text) ? (
+		<DiffView className="max-h-80 border-t border-slate-800 py-2" text={text} />
+	) : (
+		<pre className="max-h-80 overflow-auto border-t border-slate-800 p-3 font-mono text-xs whitespace-pre-wrap text-slate-300">
+			{text}
+		</pre>
+	);
+
+const ToolOutput = memo(ToolOutputBody);
 
 const ToolRow = ({ entry }: Readonly<{ entry: Entry }>) => {
 	const state =
@@ -17,11 +34,7 @@ const ToolRow = ({ entry }: Readonly<{ entry: Entry }>) => {
 					{state}
 				</span>
 			</summary>
-			{entry.output === undefined ? null : (
-				<pre className="max-h-80 overflow-auto border-t border-slate-800 p-3 font-mono text-xs whitespace-pre-wrap text-slate-300">
-					{entry.output}
-				</pre>
-			)}
+			{entry.output === undefined ? null : <ToolOutput text={entry.output} />}
 		</details>
 	);
 };
@@ -35,12 +48,12 @@ const Row = ({ entry }: Readonly<{ entry: Entry }>) => {
 				</p>
 			);
 		case 'assistant':
-			return <p className="whitespace-pre-wrap">{entry.text}</p>;
+			return <Markdown text={entry.text ?? ''} />;
 		case 'reasoning':
 			return (
 				<details className="text-sm text-slate-400">
 					<summary className="min-h-11 cursor-pointer content-center">Thinking</summary>
-					<p className="whitespace-pre-wrap">{entry.text}</p>
+					<Markdown text={entry.text ?? ''} />
 				</details>
 			);
 		case 'tool':
