@@ -53,6 +53,24 @@ describe('Conversation', () => {
 		]);
 	});
 
+	it('colours only the hunk in tool output that quotes one', () => {
+		const { container } = show([
+			{
+				role: 'tool',
+				tool: 'bash',
+				hint: 'cat notes.md',
+				output: '- an item\n@@ -1 +1 @@\n-old\n+new\n- another item',
+			},
+		]);
+		const kinds = [...container.querySelectorAll('[data-kind]')].map((line) =>
+			line.getAttribute('data-kind')
+		);
+		expect(kinds).toEqual(['context', 'hunk', 'removed', 'added', 'context']);
+		expect(container.querySelector('[data-kind="removed"] .sr-only')).toHaveClass(
+			'select-none'
+		);
+	});
+
 	it('shows other tool output as plain text, never as markdown', () => {
 		const { container } = show([
 			{

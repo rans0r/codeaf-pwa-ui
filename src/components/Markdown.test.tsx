@@ -52,6 +52,50 @@ describe('Markdown', () => {
 		expect(screen.getByText('data')).toBeInTheDocument();
 	});
 
+	it('drops links that only disguise a script address', () => {
+		const { container } = render(
+			<Markdown
+				text={[
+					'[a]( JavaScript:alert(1))',
+					'[b](<java\tscript:x>)',
+					'[c](&#106;avascript:x)',
+					'[d][r]',
+					'',
+					'[r]: javascript:x',
+				].join('\n\n')}
+			/>
+		);
+		expect(container.querySelector('[href]')).toBeNull();
+		expect(screen.queryByRole('link')).not.toBeInTheDocument();
+		expect(['a', 'b', 'c', 'd'].map((text) => screen.getByText(text).tagName)).toEqual([
+			'SPAN',
+			'SPAN',
+			'SPAN',
+			'SPAN',
+		]);
+	});
+
+	it('renders a linked image as one link, never a link in a link', () => {
+		const { container } = render(
+			<Markdown
+				text={
+					'[![CI](https://x.example/b.svg)](https://ci.example) [![](https://x.example/c.svg) build](https://ci.example/2)'
+				}
+			/>
+		);
+		expect(container.querySelector('a a')).toBeNull();
+		expect(container.querySelector('img')).toBeNull();
+		expect(screen.getAllByRole('link')).toHaveLength(2);
+		expect(screen.getByRole('link', { name: 'CI' })).toHaveAttribute(
+			'href',
+			'https://ci.example'
+		);
+		expect(screen.getByRole('link', { name: 'image build' })).toHaveAttribute(
+			'href',
+			'https://ci.example/2'
+		);
+	});
+
 	it('shows raw HTML as text', () => {
 		const { container } = render(<Markdown text={'<b>hi</b> <script>alert(1)</script>'} />);
 		expect(container.querySelector('b')).toBeNull();
@@ -79,6 +123,16 @@ describe('Markdown', () => {
 		expect(screen.getByText('Done.')).toBeInTheDocument();
 		rerender(<Markdown text={'```'} />);
 		expect(container.querySelector('pre code')?.textContent).toBe('');
+	});
+
+	it('renders a table that is still streaming', () => {
+		const { container, rerender } = render(<Markdown text={'| a | b |\n|:-'} />);
+		expect(container).toHaveTextContent('| a | b |');
+		rerender(<Markdown text={'| a | b |\n|:--|--:|\n| 1 |'} />);
+		expect(screen.getByRole('columnheader', { name: 'a' })).toBeInTheDocument();
+		expect(screen.getByRole('cell', { name: '1' })).toBeInTheDocument();
+		rerender(<Markdown text={'| a | b |\n|:--|--:|\n| 1 | 2 | 3'} />);
+		expect(screen.getAllByRole('cell').map((cell) => cell.textContent)).toEqual(['1', '2']);
 	});
 
 	it('renders a diff fence line by line', () => {
@@ -114,14 +168,18 @@ describe('Markdown', () => {
 				].join('\n')}
 			/>
 		);
-		expect(screen.getAllByRole('heading').map((heading) => heading.tagName)).toEqual([
-			'H1',
-			'H2',
+		const headings = screen.getAllByRole('heading');
+		expect(headings.map((heading) => heading.tagName)).toEqual([
+			'H3',
 			'H3',
 			'H4',
 			'H5',
 			'H6',
+			'H6',
 		]);
+		expect(headings[0]).toHaveClass('text-lg');
+		expect(headings[1]).toHaveClass('text-base');
+		expect(container.querySelector('h1, h2')).toBeNull();
 		expect(container.querySelector('blockquote')).toHaveTextContent('quoted');
 		expect(container.querySelector('.overflow-x-auto > table')).not.toBeNull();
 		expect(screen.getByRole('columnheader', { name: 'b' })).toHaveStyle({

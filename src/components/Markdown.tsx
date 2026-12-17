@@ -19,6 +19,23 @@ const textOf = (node: Child): string =>
 			? node.children.map(textOf).join('')
 			: '';
 
+/** What an image shows as, since it is never loaded: its alt text, or "image". */
+const imageLabel = (alt: unknown): string =>
+	typeof alt === 'string' && alt !== '' ? alt : 'image';
+
+const hasImage = (node: Child): boolean =>
+	node.type === 'element' && (node.tagName === 'img' || node.children.some(hasImage));
+
+/** A link's text, with each image in it as its label. */
+const labelOf = (node: Child): string =>
+	node.type === 'element' && node.tagName === 'img'
+		? imageLabel(node.properties.alt)
+		: node.type === 'text'
+			? node.value
+			: 'children' in node
+				? node.children.map(labelOf).join('')
+				: '';
+
 const languageOf = (code: Child | undefined): string | undefined => {
 	const names = code?.type === 'element' ? code.properties.className : undefined;
 	const name = Array.isArray(names)
@@ -35,7 +52,11 @@ const CodeBlock = ({ node }: Readonly<ExtraProps>) => {
 	// A fence's text ends with the newline before its closing fence.
 	const text = code === undefined ? '' : textOf(code).replace(/\n$/u, '');
 	return language === 'diff' || language === 'patch' ? (
-		<DiffView className="rounded-lg border border-slate-800 bg-slate-950 py-2" text={text} />
+		<DiffView
+			className="rounded-lg border border-slate-800 bg-slate-950 py-2"
+			mode="loose"
+			text={text}
+		/>
 	) : (
 		<pre className="overflow-x-auto rounded-lg border border-slate-800 bg-slate-950 p-3 font-mono text-xs leading-5 text-slate-200">
 			<code>{text}</code>
@@ -49,17 +70,21 @@ const CodeBlock = ({ node }: Readonly<ExtraProps>) => {
  */
 const COMPONENTS: Components = {
 	p: ({ children }) => <p>{children}</p>,
-	a: ({ children, href }) =>
+	// An image in a link would render as a link of its own, so a linked image
+	// (a badge) becomes one link whose text is the image's label.
+	a: ({ children, href, node }) =>
 		href === undefined ? (
 			<span>{children}</span>
 		) : (
 			<a className={LINK} href={href} rel="noreferrer noopener" target="_blank">
-				{children}
+				{node?.children.some(hasImage) === true
+					? node.children.map(labelOf).join('')
+					: children}
 			</a>
 		),
 	// Images are never loaded: the app fetches no address an agent wrote.
 	img: ({ alt, src }) => {
-		const label = alt === undefined || alt === '' ? 'image' : alt;
+		const label = imageLabel(alt);
 		return typeof src === 'string' ? (
 			<a className={LINK} href={src} rel="noreferrer noopener" target="_blank">
 				{label}
@@ -86,11 +111,13 @@ const COMPONENTS: Components = {
 			{children}
 		</blockquote>
 	),
-	h1: ({ children }) => <h1 className="text-lg font-semibold">{children}</h1>,
-	h2: ({ children }) => <h2 className="text-base font-semibold">{children}</h2>,
-	h3: ({ children }) => <h3 className="text-sm font-semibold">{children}</h3>,
-	h4: ({ children }) => <h4 className="text-sm font-medium text-slate-300">{children}</h4>,
-	h5: ({ children }) => <h5 className="text-sm font-medium text-slate-300">{children}</h5>,
+	// The app's own title is the page's h1, so markdown headings start at h3,
+	// each keeping its own level's look.
+	h1: ({ children }) => <h3 className="text-lg font-semibold">{children}</h3>,
+	h2: ({ children }) => <h3 className="text-base font-semibold">{children}</h3>,
+	h3: ({ children }) => <h4 className="text-sm font-semibold">{children}</h4>,
+	h4: ({ children }) => <h5 className="text-sm font-medium text-slate-300">{children}</h5>,
+	h5: ({ children }) => <h6 className="text-sm font-medium text-slate-300">{children}</h6>,
 	h6: ({ children }) => <h6 className="text-sm font-medium text-slate-300">{children}</h6>,
 	table: ({ children }) => (
 		<div className="overflow-x-auto">
@@ -115,7 +142,8 @@ const plugins = [remarkGfm];
 /**
  * Markdown from the agent, as React elements: GitHub's flavour, no raw HTML
  * (it shows as text), links only to http(s) and mailto, opened in a new tab,
- * and images shown as links. Text that is still streaming, such as a fence
+ * images shown as links (a linked image as one link), and headings
+ * from h3 down, under the app's own. Text that is still streaming, such as a fence
  * not yet closed, renders as far as it goes. Memoized on the text, so rows
  * that are done do not render again while a new one streams.
  */
