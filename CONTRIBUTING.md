@@ -2,7 +2,7 @@
 
 ## Setup
 
-You need Node 22.13 or newer (see `.nvmrc`) and pnpm (`corepack enable` picks the version from `package.json`).
+You need Node 22.22.2 or newer (see `.nvmrc`) and pnpm (`corepack enable` picks the version from `package.json`).
 
 ```bash
 pnpm install
