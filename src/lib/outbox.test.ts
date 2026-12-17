@@ -12,19 +12,19 @@ const outbox = [
 
 describe('reconcile', () => {
 	it('lets go of the oldest sends that end the history, in order', () => {
-		expect(reconcile(outbox, [user('continue'), reply], false)).toEqual([outbox[1]]);
-		expect(reconcile(outbox, [user('continue'), reply, user('fix it')], false)).toEqual([]);
+		expect(reconcile(outbox, [user('continue'), reply])).toEqual([
+			{ ...outbox[1], unsure: true },
+		]);
+		expect(reconcile(outbox, [user('continue'), reply, user('fix it')])).toEqual([]);
 	});
 
-	it('keeps a send whose words only appear before the latest user row', () => {
-		expect(reconcile(outbox, [user('continue'), reply, user('something else')], false)).toEqual(
-			outbox
+	it('keeps a send whose words only appear before the latest user row, as unsure', () => {
+		expect(reconcile(outbox, [user('continue'), reply, user('something else')])).toEqual(
+			outbox.map((outgoing) => ({ ...outgoing, unsure: true }))
 		);
 	});
 
-	it('marks what is left unsure when the bridge restarted', () => {
-		expect(reconcile(outbox, [user('continue')], true)).toEqual([
-			{ ...outbox[1], unsure: true },
-		]);
+	it('marks what is left unsure, since the events in between were missed', () => {
+		expect(reconcile(outbox, [user('continue')])).toEqual([{ ...outbox[1], unsure: true }]);
 	});
 });

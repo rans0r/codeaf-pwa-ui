@@ -225,7 +225,7 @@ describe('App', () => {
 		act(() => {
 			b.last().handlers.close();
 		});
-		fireEvent.click(await screen.findByRole('button', { name: 'Dismiss' }));
+		fireEvent.click(await screen.findByRole('button', { name: 'Dismiss “hello”' }));
 		expect(screen.queryByText('May not have been sent')).not.toBeInTheDocument();
 	});
 });

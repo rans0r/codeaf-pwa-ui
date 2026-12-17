@@ -59,6 +59,8 @@ const Row = ({ entry }: Readonly<{ entry: Entry }>) => {
 interface ConversationProps {
 	readonly history: readonly Entry[];
 	readonly truncated: boolean;
+	/** A reply is streaming; screen readers wait for it to finish. */
+	readonly running: boolean;
 	/** How many rows were trimmed before the first, so each row keeps its key. */
 	readonly first: number;
 	/** Messages sent from here that have not opened a turn yet. */
@@ -74,11 +76,13 @@ interface ConversationProps {
 export const Conversation = ({
 	history,
 	truncated,
+	running,
 	first,
 	outbox,
 	onDismiss,
 }: ConversationProps) => (
 	<section
+		aria-busy={running}
 		aria-label="Conversation"
 		aria-relevant="additions"
 		role="log"
@@ -104,6 +108,7 @@ export const Conversation = ({
 							May not have been sent
 							<button
 								className="min-h-11 px-2 text-slate-300 underline"
+								aria-label={`Dismiss “${outgoing.text.slice(0, 40)}”`}
 								type="button"
 								onClick={() => {
 									onDismiss(outgoing.id);

@@ -229,6 +229,11 @@ describe('session', () => {
 			folded: undefined,
 			outbox: [],
 		});
+		b.advance(500);
+		b.say(hello);
+		expect(b.sent().find((action) => action.type === 'session.attach')).toMatchObject({
+			repo: '/w/alpha',
+		});
 	});
 
 	it('waits longer each time the engine stops again, and starts over once it stays up', () => {

@@ -40,6 +40,7 @@ export const App = ({ session }: AppProps) => {
 					first={state.folded?.dropped ?? 0}
 					history={snap.history}
 					outbox={state.outbox}
+					running={snap.running}
 					truncated={snap.truncated === true}
 					onDismiss={session.dismiss}
 				/>

@@ -250,6 +250,8 @@ export const createSession = (ports: Ports): Session => {
 					return;
 				}
 				update({ problem: undefined });
+				// An unannounced stop may have scheduled a retry that this answer settles.
+				cancelReattach.current();
 				cancelSettled.current = ports.setTimer(() => {
 					failures.current = 0;
 				}, SETTLED);
@@ -293,14 +295,9 @@ export const createSession = (ports: Ports): Session => {
 		if (repo !== undefined && repo !== current.current.repo) {
 			return;
 		}
-		const before = current.current.folded?.snap.epoch;
 		update({
 			folded: startFold(snapshot),
-			outbox: reconcile(
-				current.current.outbox,
-				snapshot.history,
-				before !== undefined && before !== snapshot.epoch
-			),
+			outbox: reconcile(current.current.outbox, snapshot.history),
 			problem: undefined,
 		});
 	};

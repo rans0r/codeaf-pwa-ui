@@ -73,7 +73,11 @@ const Card = ({
 /** What the engine is waiting on you for, above the composer where your thumb is. */
 export const Questions = ({ questions, onAnswer }: QuestionsProps) =>
 	questions.length === 0 ? null : (
-		<section aria-label="Waiting on you" className="flex flex-col gap-2 px-4 pb-2">
+		<section
+			aria-label="Waiting on you"
+			aria-live="polite"
+			className="flex flex-col gap-2 px-4 pb-2"
+		>
 			{questions.map((question) => (
 				<Card key={question.id} question={question} onAnswer={onAnswer} />
 			))}
