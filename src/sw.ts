@@ -15,7 +15,7 @@ cleanupOutdatedCaches();
 // Serve index.html for client-side navigations, but never for bridge endpoints.
 registerRoute(
 	new NavigationRoute(createHandlerBoundToURL('index.html'), {
-		denylist: [/^\/ws(\/|$)/, /^\/api(\/|$)/, /^\/healthz$/],
+		denylist: [/^\/ws(\/|$)/, /^\/api(\/|$)/, /^\/healthz(\?|$)/],
 	})
 );
 

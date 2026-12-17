@@ -42,7 +42,7 @@ export default defineConfig({
 				],
 			},
 			injectManifest: {
-				globPatterns: ['**/*.{js,css,html,svg,png,woff2}'],
+				globPatterns: ['**/*.{js,css,html,svg,woff2}'],
 			},
 			devOptions: { enabled: false },
 		}),
@@ -51,6 +51,7 @@ export default defineConfig({
 		alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) },
 	},
 	server: {
+		// Keep changeOrigin off: the bridge checks that Origin matches Host on /ws.
 		proxy: {
 			'/ws': { target: bridge, ws: true },
 			'/api': { target: bridge },
