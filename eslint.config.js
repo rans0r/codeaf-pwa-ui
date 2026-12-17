@@ -22,6 +22,11 @@ export default skysa({
 			languageOptions: { globals: globals.serviceworker },
 		},
 		{
+			// Tests use the doubles in src/tests; code that ships still may not.
+			files: ['src/**/*.test.ts', 'src/**/*.test.tsx'],
+			rules: { '@typescript-eslint/no-restricted-imports': 'off' },
+		},
+		{
 			// Build config runs in Node.
 			files: ['*.config.ts', '*.config.js'],
 			languageOptions: { globals: globals.node },
