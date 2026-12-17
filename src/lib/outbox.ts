@@ -25,18 +25,33 @@ export const arrived = (outbox: Outbox, text: string | undefined): Outbox => {
 	return at < 0 ? outbox : outbox.toSpliced(at, 1);
 };
 
-/** How far back a fresh snapshot is searched for messages the outbox still holds. */
-const LOOKBACK = 40;
-
 /**
- * The outbox after a fresh snapshot: each recent message a person said there
- * takes away one waiting message with the same words, oldest first.
+ * The outbox after a fresh snapshot. Messages open turns in the order they
+ * were sent, so the ones that arrived are the oldest few, and they are the
+ * newest things a person said there: the longest such run is taken away.
+ * The rest wait on; if the snapshot is from a new life of the bridge
+ * (`restarted`), what the old one held may be gone, so they are marked unsure.
+ *
+ * Words alone cannot tell a message from an earlier one with the same words,
+ * so a "continue" sent right after another "continue" can be taken for
+ * arrived. The bridge does not yet say which send opened a turn.
  */
-export const reconcile = (outbox: Outbox, history: readonly Entry[]): Outbox =>
-	history
-		.slice(-LOOKBACK)
-		.filter((entry) => entry.role === 'user')
-		.reduce((left, entry) => arrived(left, entry.text), outbox);
+export const reconcile = (
+	outbox: Outbox,
+	history: readonly Entry[],
+	restarted: boolean
+): Outbox => {
+	const said = history.filter((entry) => entry.role === 'user').map((entry) => entry.text);
+	const longest = outbox
+		.map((_, index) => outbox.length - index)
+		.find((count) =>
+			outbox
+				.slice(0, count)
+				.every((outgoing, index) => said.at(index - count) === outgoing.text)
+		);
+	const left = outbox.slice(longest ?? 0);
+	return restarted ? left.map((outgoing) => ({ ...outgoing, unsure: true })) : left;
+};
 
 export const withoutId = (outbox: Outbox, id: number): Outbox =>
 	outbox.filter((outgoing) => outgoing.id !== id);

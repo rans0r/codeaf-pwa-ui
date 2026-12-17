@@ -149,6 +149,8 @@ export const createSession = (ports: Ports): Session => {
 	const attaching = cell(false);
 	/** The latest attach's ref; its answer ends `attaching`, and an older one's changes nothing. */
 	const attachRef = cell('');
+	/** The latest attach was refused because the bridge no longer offers the project. */
+	const unoffered = cell(false);
 	const chosen = cell<string | undefined>(undefined);
 	const closed = cell(false);
 	const cancelRetry = cell(noop);
@@ -221,6 +223,7 @@ export const createSession = (ports: Ports): Session => {
 	/** Tries the attach again after the next wait, unless the app moved on first. */
 	const retryAttach = (repo: string): void => {
 		cancelReattach.current();
+		cancelSettled.current();
 		const wait = backoff(failures.current);
 		failures.current += 1;
 		cancelReattach.current = ports.setTimer(() => {
@@ -246,6 +249,7 @@ export const createSession = (ports: Ports): Session => {
 				if (ref !== attachRef.current) {
 					return;
 				}
+				update({ problem: undefined });
 				cancelSettled.current = ports.setTimer(() => {
 					failures.current = 0;
 				}, SETTLED);
@@ -255,7 +259,10 @@ export const createSession = (ports: Ports): Session => {
 					return;
 				}
 				update({ problem: messageOf(error) });
-				retryAttach(repo);
+				// A project the bridge no longer offers will not come back by asking.
+				if (!unoffered.current) {
+					retryAttach(repo);
+				}
 			}
 		);
 	};
@@ -286,9 +293,14 @@ export const createSession = (ports: Ports): Session => {
 		if (repo !== undefined && repo !== current.current.repo) {
 			return;
 		}
+		const before = current.current.folded?.snap.epoch;
 		update({
 			folded: startFold(snapshot),
-			outbox: reconcile(current.current.outbox, snapshot.history),
+			outbox: reconcile(
+				current.current.outbox,
+				snapshot.history,
+				before !== undefined && before !== snapshot.epoch
+			),
 			problem: undefined,
 		});
 	};
@@ -316,6 +328,7 @@ export const createSession = (ports: Ports): Session => {
 
 	const onError = (frame: Extract<Frame, Readonly<{ type: 'error' }>>): void => {
 		const message = frame.message ?? 'The bridge refused that.';
+		unoffered.current = frame.code === 'not_offered' && frame.ref === attachRef.current;
 		const answered = settle(frame.ref, new Error(message));
 		if (frame.code === 'resync') {
 			reattach();
@@ -324,6 +337,7 @@ export const createSession = (ports: Ports): Session => {
 		if (frame.code === 'engine_stopped') {
 			const { repo } = current.current;
 			if (repo !== undefined && !answered) {
+				update({ problem: 'The engine stopped. Starting it again…' });
 				retryAttach(repo);
 			}
 			return;
@@ -485,7 +499,9 @@ export const createSession = (ports: Ports): Session => {
 			failures.current = 0;
 			if (online()) {
 				attachTo(repo);
+				return;
 			}
+			update({ repo, folded: undefined, outbox: [] });
 		},
 		dismiss: (id) => {
 			update({ outbox: withoutId(current.current.outbox, id) });

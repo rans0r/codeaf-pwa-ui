@@ -192,9 +192,43 @@ describe('session', () => {
 		b.say({ type: 'ack', ref: 'r2' });
 		b.say({ type: 'error', repo: '/w/beta', code: 'engine_stopped', message: 'stopped' });
 		expect(b.sent()).toHaveLength(2);
+		expect(b.session.state().problem).toBe('The engine stopped. Starting it again…');
 		b.advance(500);
 		expect(b.sent()).toHaveLength(3);
-		expect(b.session.state().problem).toBeUndefined();
+		b.say({ type: 'state.snapshot', ref: 'r3', repo: '/w/beta', snapshot: snapshot() });
+		return Promise.resolve().then(() => {
+			expect(b.session.state().problem).toBeUndefined();
+		});
+	});
+
+	it('stops retrying when the bridge no longer offers the project', () => {
+		const b = bench();
+		b.say(hello);
+		b.say({
+			type: 'error',
+			ref: 'r1',
+			repo: '/w/beta',
+			code: 'not_offered',
+			message: 'not offered',
+		});
+		return Promise.resolve().then(() => {
+			expect(b.session.state().problem).toBe('not offered');
+			b.advance(60_000);
+			expect(b.sent().filter((action) => action.type === 'session.attach')).toHaveLength(1);
+		});
+	});
+
+	it('remembers a project picked while offline and opens it on reconnect', () => {
+		const b = bench();
+		b.say(hello);
+		b.say({ type: 'state.snapshot', ref: 'r1', repo: '/w/beta', snapshot: snapshot() });
+		b.last().handlers.close();
+		b.session.choose('/w/alpha');
+		expect(b.session.state()).toMatchObject({
+			repo: '/w/alpha',
+			folded: undefined,
+			outbox: [],
+		});
 	});
 
 	it('waits longer each time the engine stops again, and starts over once it stays up', () => {
