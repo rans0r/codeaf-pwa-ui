@@ -1,9 +1,8 @@
-/// <reference lib="webworker" />
 import { clientsClaim } from 'workbox-core';
 import {
-  cleanupOutdatedCaches,
-  createHandlerBoundToURL,
-  precacheAndRoute,
+	cleanupOutdatedCaches,
+	createHandlerBoundToURL,
+	precacheAndRoute,
 } from 'workbox-precaching';
 import { NavigationRoute, registerRoute } from 'workbox-routing';
 
@@ -15,10 +14,11 @@ cleanupOutdatedCaches();
 
 // Serve index.html for client-side navigations, but never for bridge endpoints.
 registerRoute(
-  new NavigationRoute(createHandlerBoundToURL('index.html'), {
-    denylist: [/^\/ws/, /^\/api\//, /^\/healthz/],
-  }),
+	new NavigationRoute(createHandlerBoundToURL('index.html'), {
+		denylist: [/^\/ws(\/|$)/, /^\/api(\/|$)/, /^\/healthz$/],
+	})
 );
 
+// registerType 'autoUpdate': take over at once; the page reloads on controllerchange.
 void self.skipWaiting();
 clientsClaim();

@@ -1,5 +1,9 @@
+pnpm-lock.yaml
 dist
 dev-dist
 coverage
-pnpm-lock.yaml
 public/icons
+LICENSE
+
+# Prose is hand-formatted; Prettier rewrites markdown tables into unreadable diffs.
+*.md
