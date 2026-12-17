@@ -1,0 +1,14 @@
+{
+	"extends": "@skysa/eslint-config/tsconfig.base.json",
+	"compilerOptions": {
+		"tsBuildInfoFile": "./node_modules/.tmp/tsconfig.sw.tsbuildinfo",
+		"lib": ["ES2023", "WebWorker"],
+		"types": [],
+		"noEmit": true,
+		"declaration": false,
+		"declarationMap": false,
+		"sourceMap": false,
+		"exactOptionalPropertyTypes": true
+	},
+	"include": ["src/sw.ts"]
+}

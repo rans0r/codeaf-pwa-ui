@@ -6,6 +6,15 @@ The app is a static bundle served by the `codeaf pwa` bridge from [codeaf-pwa-fo
 
 Status: early development.
 
+## Development
+
+```bash
+pnpm install
+pnpm dev
+```
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the toolchain, lint rules and layout.
+
 ## License
 
 MIT. See [LICENSE](LICENSE).
