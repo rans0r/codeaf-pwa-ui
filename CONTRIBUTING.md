@@ -40,6 +40,7 @@ src/
   app/          the app shell and the views it switches between
   components/   UI: chat stream, approval sheet, quick actions, project switcher
   lib/          non-UI code: WebSocket client, protocol types, state, cells, timers, effects
+  tests/        test setup and doubles (a fake bridge); only tests import these
   sw.ts         service worker (app-shell caching; push later)
 public/icons/   PWA icons
 ```
@@ -47,3 +48,8 @@ public/icons/   PWA icons
 ## Serving
 
 The `codeaf pwa` bridge serves `dist/`. It must send `sw.js`, `index.html` and `manifest.webmanifest` with `Cache-Control: no-cache` so updates reach installed apps, and may cache `assets/*` forever (their names are content hashes).
+
+## The bridge's contract
+
+`src/lib/protocol.ts` mirrors `internal/pwabridge/protocol.go` in [rans0r/codeaf-pwa-fork](https://github.com/rans0r/codeaf-pwa-fork), and `src/lib/fold.ts` folds events the way `fold.go` does there. `src/lib/testdata/fold.json` is a copy of the bridge's `internal/pwabridge/testdata/fold.json`: both sides run the same cases. When the bridge changes either, copy the fixture across and make the tests pass here too.
+
