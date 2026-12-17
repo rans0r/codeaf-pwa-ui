@@ -35,6 +35,9 @@ export const arrived = (outbox: Outbox, text: string | undefined): Outbox => {
  * arrived among the missed events. Those are marked unsure, and a later
  * `said` still lets them go.
  *
+ * Once a bridge has trimmed a long conversation, every later snapshot is
+ * truncated, so leftovers there are always unsure: the safe side to err on.
+ *
  * Words alone cannot tell a message from an earlier one with the same words,
  * so a "continue" sent right after another "continue" can be taken for
  * arrived. The bridge does not yet say which send opened a turn.

@@ -260,11 +260,20 @@ export const createSession = (ports: Ports): Session => {
 				if (ref !== attachRef.current || current.current.repo !== repo || !online()) {
 					return;
 				}
-				update({ problem: messageOf(error) });
-				// A project the bridge no longer offers will not come back by asking.
-				if (!unoffered.current) {
-					retryAttach(repo);
+				// A project the bridge no longer offers will not come back by asking,
+				// and nothing more will arrive to settle what was waiting there.
+				if (unoffered.current) {
+					update({
+						problem: messageOf(error),
+						outbox: current.current.outbox.map((outgoing) => ({
+							...outgoing,
+							unsure: true,
+						})),
+					});
+					return;
 				}
+				update({ problem: messageOf(error) });
+				retryAttach(repo);
 			}
 		);
 	};

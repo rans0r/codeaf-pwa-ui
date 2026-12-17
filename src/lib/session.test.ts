@@ -376,6 +376,55 @@ describe('session', () => {
 		expect(texts()).toEqual([]);
 	});
 
+	it('settles a waiting message on a snapshot only as far as the snapshot can tell', async () => {
+		const b = bench();
+		b.say(hello);
+		b.say({
+			type: 'state.snapshot',
+			ref: 'r1',
+			repo: '/w/beta',
+			snapshot: snapshot({ running: true }),
+		});
+		const queued = b.session.submit('next', 'queue');
+		b.say({ type: 'ack', ref: 'r2' });
+		await queued;
+		const unsure = () => b.session.state().outbox.map((sent) => sent.unsure);
+		b.say({ type: 'error', repo: '/w/beta', code: 'resync', message: 'catching up' });
+		b.say({
+			type: 'state.snapshot',
+			ref: 'r3',
+			repo: '/w/beta',
+			snapshot: snapshot({ running: true }),
+		});
+		expect(unsure()).toEqual([false]);
+		b.say({ type: 'error', repo: '/w/beta', code: 'resync', message: 'catching up' });
+		b.say({
+			type: 'state.snapshot',
+			ref: 'r4',
+			repo: '/w/beta',
+			snapshot: snapshot({ epoch: 'e2', running: true }),
+		});
+		expect(unsure()).toEqual([true]);
+	});
+
+	it('marks waiting messages unsure when the project is no longer offered', async () => {
+		const b = bench();
+		b.say(hello);
+		b.say({
+			type: 'state.snapshot',
+			ref: 'r1',
+			repo: '/w/beta',
+			snapshot: snapshot({ running: true }),
+		});
+		const queued = b.session.submit('next', 'queue');
+		b.say({ type: 'ack', ref: 'r2' });
+		await queued;
+		b.say({ type: 'error', repo: '/w/beta', code: 'resync', message: 'catching up' });
+		b.say({ type: 'error', ref: 'r3', repo: '/w/beta', code: 'not_offered', message: 'gone' });
+		await Promise.resolve();
+		expect(b.session.state().outbox.map((sent) => sent.unsure)).toEqual([true]);
+	});
+
 	it('does not drop a queued copy when the same words fail to send', async () => {
 		const b = bench();
 		b.say(hello);
