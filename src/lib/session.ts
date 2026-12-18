@@ -3,14 +3,17 @@ import { fold, type Folded, startFold } from './fold';
 import { arrived, markUnsure, type Outbox, reconcile, withoutId } from './outbox';
 import {
 	type Action,
+	type Decision,
 	type Event,
 	type Frame,
 	PROTOCOL_VERSION,
 	type Question,
 	type Repo,
+	type RewindPoint,
 	type Snapshot,
 	type SubmitMode,
 } from './protocol';
+import { createWaiters } from './waiters';
 
 /**
  * One phone's link to the bridge: a WebSocket that comes back by itself, and
@@ -55,6 +58,12 @@ export interface Ports {
 	/** The project shown last, so a reopened app goes back to it. */
 	readonly remembered: () => string | undefined;
 	readonly remember: (repo: string) => void;
+	/**
+	 * Makes this phone's refs its own. A `said` event carries the ref of the
+	 * send that produced it to every phone on the repo, so two phones counting
+	 * from r1 would clear each other's outboxes.
+	 */
+	readonly tag?: string | undefined;
 }
 
 export interface Session {
@@ -64,6 +73,17 @@ export interface Session {
 	readonly stop: () => Promise<void>;
 	readonly answer: (question: Question, key: string) => Promise<void>;
 	readonly take: () => Promise<void>;
+	/** Answers a consent question (kind `consent`) by name. */
+	readonly respond: (approvalId: number, decision: Decision) => Promise<void>;
+	/** Sets the effort the next turn uses: a rung from `EFFORTS`. */
+	readonly setEffort: (effort: string) => Promise<void>;
+	readonly setModel: (model: string) => Promise<void>;
+	/** The messages the conversation can be cut back to, oldest first. */
+	readonly rewindPoints: () => Promise<readonly RewindPoint[]>;
+	/** Cuts the conversation back to a point; the bridge then sends a fresh snapshot. */
+	readonly rewindTo: (index: number) => Promise<void>;
+	/** Starts a background task; a leading `solo` runs it on one worker. */
+	readonly startTask: (brief: string) => Promise<void>;
 	readonly choose: (repo: string) => void;
 	/** Lets go of a message the app is unsure was sent. */
 	readonly dismiss: (id: number) => void;
@@ -90,13 +110,6 @@ const NOT_CONNECTED = 'Not connected to your workstation.';
 const DROPPED = 'The connection dropped.';
 const UNSURE =
 	'The connection dropped while sending, so it may still arrive. Check the conversation before sending it again.';
-
-interface Waiter {
-	readonly resolve: () => void;
-	readonly reject: (error: Error) => void;
-	/** What a dropped link does to this action; it fails with the error returned. */
-	readonly dropped: () => Error;
-}
 
 const noop = (): void => undefined;
 
@@ -137,7 +150,8 @@ export const createSession = (ports: Ports): Session => {
 		outdated: false,
 	});
 	const listeners = new Set<() => void>();
-	const waiters = new Map<string, Waiter>();
+	const waiters = createWaiters();
+	const tag = ports.tag === undefined || ports.tag === '' ? '' : `${ports.tag}-`;
 	const link = cell<Link | undefined>(undefined);
 	const generation = cell(0);
 	const refs = cell(0);
@@ -172,52 +186,37 @@ export const createSession = (ports: Ports): Session => {
 
 	const nextRef = (): string => {
 		refs.current += 1;
-		return `r${String(refs.current)}`;
+		return `${tag}r${String(refs.current)}`;
 	};
 
 	const send = (action: Action): void => {
 		link.current?.send(JSON.stringify(action));
 	};
 
-	/** Sends an action and settles when the bridge answers its ref. */
-	const request = (
+	/** Sends an action and resolves with the frame that answers its ref. */
+	const ask = (
 		action: Action,
 		dropped = () => new Error(DROPPED),
 		given?: string
-	): Promise<void> => {
+	): Promise<Frame> => {
 		if (!online()) {
 			return Promise.reject(new Error(NOT_CONNECTED));
 		}
 		const ref = given ?? nextRef();
-		return new Promise<void>((resolve, reject) => {
-			waiters.set(ref, { resolve, reject, dropped });
-			send({ ...action, ref });
-		});
+		const answer = waiters.wait(ref, dropped);
+		send({ ...action, ref });
+		return answer;
 	};
 
-	const settle = (ref: string | undefined, error?: Error): boolean => {
-		const waiter = ref === undefined ? undefined : waiters.get(ref);
-		if (ref === undefined || waiter === undefined) {
-			return false;
-		}
-		waiters.delete(ref);
-		if (ref === attachRef.current) {
+	/** Sends an action and settles when the bridge answers its ref. */
+	const request = (action: Action, dropped?: () => Error, given?: string): Promise<void> =>
+		ask(action, dropped, given).then(noop);
+
+	const settle = (ref: string | undefined, outcome: Frame | Error): boolean => {
+		if (ref !== undefined && ref === attachRef.current) {
 			attaching.current = false;
 		}
-		if (error === undefined) {
-			waiter.resolve();
-			return true;
-		}
-		waiter.reject(error);
-		return true;
-	};
-
-	const failAll = (): void => {
-		const pending = [...waiters.values()];
-		waiters.clear();
-		pending.forEach((waiter) => {
-			waiter.reject(waiter.dropped());
-		});
+		return waiters.settle(ref, outcome);
 	};
 
 	/** Tries the attach again after the next wait, unless the app moved on first. */
@@ -244,7 +243,7 @@ export const createSession = (ports: Ports): Session => {
 		attaching.current = true;
 		const ref = nextRef();
 		attachRef.current = ref;
-		request(attachFor(repo, keep), undefined, ref).then(
+		ask(attachFor(repo, keep), undefined, ref).then(
 			() => {
 				if (ref !== attachRef.current) {
 					return;
@@ -333,7 +332,7 @@ export const createSession = (ports: Ports): Session => {
 			folded: fold(folded, event),
 			outbox:
 				event.kind === 'said'
-					? arrived(current.current.outbox, event.text)
+					? arrived(current.current.outbox, event.text, event.ref)
 					: current.current.outbox,
 		});
 	};
@@ -385,13 +384,14 @@ export const createSession = (ports: Ports): Session => {
 				return;
 			case 'state.snapshot':
 				onSnapshot(frame.repo, frame.snapshot);
-				settle(frame.ref);
+				settle(frame.ref, frame);
 				return;
 			case 'event':
 				onEvent(frame.repo, frame.event);
 				return;
 			case 'ack':
-				settle(frame.ref);
+			case 'rewind.points':
+				settle(frame.ref, frame);
 				return;
 			case 'error':
 				onError(frame);
@@ -413,7 +413,7 @@ export const createSession = (ports: Ports): Session => {
 		cancelProbe.current();
 		cancelReattach.current();
 		cancelSettled.current();
-		failAll();
+		waiters.failAll();
 		update({ status: 'offline' });
 		if (closed.current) {
 			return;
@@ -484,12 +484,14 @@ export const createSession = (ports: Ports): Session => {
 			}
 			outgoing.current += 1;
 			const id = outgoing.current;
-			update({ outbox: [...current.current.outbox, { id, text, unsure: false }] });
+			const ref = nextRef();
+			update({ outbox: [...current.current.outbox, { id, text, ref, unsure: false }] });
 			const dropped = (): Error => {
 				update({ outbox: markUnsure(current.current.outbox, id) });
 				return new Error(UNSURE);
 			};
-			return request({ type: 'turn.submit', text, mode }, dropped).catch((error: unknown) => {
+			const sent = request({ type: 'turn.submit', text, mode }, dropped, ref);
+			return sent.catch((error: unknown) => {
 				if (current.current.outbox.some((sent) => sent.id === id && !sent.unsure)) {
 					update({ outbox: withoutId(current.current.outbox, id) });
 				}
@@ -505,6 +507,16 @@ export const createSession = (ports: Ports): Session => {
 				key,
 			}),
 		take: () => request({ type: 'keyboard.take' }),
+		respond: (approvalId, decision) =>
+			request({ type: 'approval.respond', approval_id: approvalId, decision }),
+		setEffort: (effort) => request({ type: 'settings.effort', effort }),
+		setModel: (model) => request({ type: 'settings.model', model }),
+		rewindPoints: () =>
+			ask({ type: 'rewind.list' }).then((frame) =>
+				frame.type === 'rewind.points' ? frame.points : []
+			),
+		rewindTo: (index) => request({ type: 'rewind.to', index }),
+		startTask: (brief) => request({ type: 'task.start', brief }),
 		choose: (repo) => {
 			chosen.current = repo;
 			ports.remember(repo);

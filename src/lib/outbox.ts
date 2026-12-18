@@ -9,6 +9,8 @@ import type { Entry } from './protocol';
 interface Outgoing {
 	readonly id: number;
 	readonly text: string;
+	/** The ref of the `turn.submit` that sent it, which its `said` event carries back. */
+	readonly ref?: string | undefined;
 	/**
 	 * The link dropped before the bridge answered. The bridge finishes a send it
 	 * has read, so the message may still arrive; it says so until it does or is
@@ -19,9 +21,21 @@ interface Outgoing {
 
 export type Outbox = readonly Outgoing[];
 
-/** The outbox without the oldest message with these words, which just opened a turn. */
-export const arrived = (outbox: Outbox, text: string | undefined): Outbox => {
-	const at = outbox.findIndex((outgoing) => outgoing.text === text);
+/**
+ * The outbox without the message that just opened a turn. A `said` that
+ * carries a ref names its send exactly; one with a ref this phone never made
+ * was sent from another phone and lets nothing go. A `said` with no ref (an
+ * older bridge, or the terminal) lets go of the oldest message with its words.
+ */
+export const arrived = (
+	outbox: Outbox,
+	text: string | undefined,
+	ref: string | undefined = undefined
+): Outbox => {
+	const at =
+		ref === undefined || ref === ''
+			? outbox.findIndex((outgoing) => outgoing.text === text)
+			: outbox.findIndex((outgoing) => outgoing.ref === ref);
 	return at < 0 ? outbox : outbox.toSpliced(at, 1);
 };
 
@@ -40,7 +54,8 @@ export const arrived = (outbox: Outbox, text: string | undefined): Outbox => {
  *
  * Words alone cannot tell a message from an earlier one with the same words,
  * so a "continue" sent right after another "continue" can be taken for
- * arrived. The bridge does not yet say which send opened a turn.
+ * arrived. Snapshots carry no refs; only a `said` event says which send
+ * opened a turn.
  */
 export const reconcile = (
 	outbox: Outbox,

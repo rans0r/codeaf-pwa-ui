@@ -9,7 +9,7 @@ const repos: readonly Repo[] = [
 export const hello = { type: 'hello', version: 1, login: 'david@', repos } as const;
 
 /** A bridge on the other end of a fake socket, and a clock the test moves. */
-export const bench = (remembered?: string) => {
+export const bench = (remembered?: string, tag?: string) => {
 	const links: { handlers: LinkHandlers; sent: Action[]; closed: boolean }[] = [];
 	const timers: { at: number; run: () => void; live: boolean }[] = [];
 	const saved: string[] = [];
@@ -43,6 +43,7 @@ export const bench = (remembered?: string) => {
 		remember: (repo) => {
 			saved.push(repo);
 		},
+		tag,
 	};
 	const session = createSession(ports);
 	const last = () => {

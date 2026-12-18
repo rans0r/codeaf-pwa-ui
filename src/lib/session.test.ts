@@ -75,7 +75,7 @@ describe('session', () => {
 		expect(b.sent()).toEqual([
 			{ type: 'session.attach', repo: '/w/beta', epoch: 'e1', last_seq: 3, ref: 'r3' },
 		]);
-		expect(b.session.state().outbox).toEqual([{ id: 1, text: 'go', unsure: true }]);
+		expect(b.session.state().outbox).toEqual([{ id: 1, text: 'go', ref: 'r2', unsure: true }]);
 		return expect(pending).rejects.toThrow('may still arrive');
 	});
 
@@ -95,7 +95,7 @@ describe('session', () => {
 		b.say(hello);
 		b.say({ type: 'ack', ref: 'r5' });
 		b.say({ type: 'event', repo: '/w/beta', event: { seq: 4, kind: 'said', text: 'one' } });
-		expect(b.session.state().outbox).toEqual([{ id: 2, text: 'two', unsure: true }]);
+		expect(b.session.state().outbox).toEqual([{ id: 2, text: 'two', ref: 'r3', unsure: true }]);
 		b.session.dismiss(2);
 		expect(b.session.state().outbox).toEqual([]);
 	});
@@ -434,6 +434,8 @@ describe('session', () => {
 		await queued;
 		b.last().handlers.close();
 		await expect(b.session.submit('continue', 'queue')).rejects.toThrow('Not connected');
-		expect(b.session.state().outbox).toEqual([{ id: 1, text: 'continue', unsure: false }]);
+		expect(b.session.state().outbox).toEqual([
+			{ id: 1, text: 'continue', ref: 'r2', unsure: false },
+		]);
 	});
 });

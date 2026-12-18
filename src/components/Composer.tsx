@@ -1,68 +1,99 @@
-import { useState } from 'react';
+import { type Dispatch, type SetStateAction, useRef, useState } from 'react';
 
+import { SlashDrawer } from '@/components/SlashDrawer';
+import { useAction } from '@/components/useAction';
+import {
+	type ArgCommand,
+	type Command,
+	parseCommand,
+	type SheetName,
+	suggest,
+	takesArg,
+} from '@/lib/commands';
 import type { SubmitMode } from '@/lib/protocol';
 
 interface ComposerProps {
 	readonly online: boolean;
 	readonly running: boolean;
 	readonly driving: boolean;
+	/** The draft lives with the app, so a rewind can put a message back in it. */
+	readonly draft: string;
+	readonly onDraft: Dispatch<SetStateAction<string>>;
 	readonly onSubmit: (text: string, mode: SubmitMode) => Promise<void>;
 	readonly onStop: () => Promise<void>;
 	readonly onTake: () => Promise<void>;
+	/** A slash command with an argument, run instead of being sent: "/effort high". */
+	readonly onCommand: (name: ArgCommand, arg: string) => Promise<void>;
+	/** A slash command that needs its sheet, with where focus goes back to. */
+	readonly onOpen: (name: SheetName, from: HTMLElement | null) => void;
 }
 
 const button = 'min-h-11 rounded-lg px-4 font-medium disabled:opacity-40 active:opacity-80';
 
-const messageOf = (error: unknown): string =>
-	error instanceof Error ? error.message : String(error);
-
-/** Runs one kind of action at a time and reports why the last one failed. */
-const useAction = (onProblem: (problem: string | undefined) => void) => {
-	const [busy, setBusy] = useState(false);
-	const run = (work: () => Promise<void>, done: () => void = () => undefined): void => {
-		setBusy(true);
-		onProblem(undefined);
-		work().then(
-			() => {
-				setBusy(false);
-				done();
-			},
-			(error: unknown) => {
-				setBusy(false);
-				onProblem(messageOf(error));
-			}
-		);
-	};
-	return { busy, run };
-};
-
 /**
  * Where you type. While a turn runs, a message can steer it or wait for it to
  * end. The draft stays until the bridge takes it, so a dropped link loses
- * nothing, and Stop works while a send is still on its way.
+ * nothing, and Stop works while a send is still on its way. A known slash
+ * command runs here rather than going to the model, which would read it as
+ * words.
  */
-export const Composer = ({ online, running, driving, onSubmit, onStop, onTake }: ComposerProps) => {
-	const [draft, setDraft] = useState('');
+export const Composer = ({
+	online,
+	running,
+	driving,
+	draft,
+	onDraft,
+	onSubmit,
+	onStop,
+	onTake,
+	onCommand,
+	onOpen,
+}: ComposerProps) => {
 	const [problem, setProblem] = useState<string>();
+	const box = useRef<HTMLTextAreaElement>(null);
 	const sending = useAction(setProblem);
 	const stopping = useAction(setProblem);
 	const taking = useAction(setProblem);
 	const blocked = !online || sending.busy || draft.trim() === '';
+	const commands = online ? suggest(draft) : [];
+
+	/** Clears the draft once it is done with, keeping anything typed since. */
+	const clear = (sent: string) => (): void => {
+		onDraft((now) => (now === sent ? '' : now));
+	};
+
+	const pick = (command: Pick<Command, 'name'>): void => {
+		onDraft('');
+		if (command.name === 'stop') {
+			stopping.run(onStop);
+			box.current?.focus();
+			return;
+		}
+		onOpen(command.name, box.current);
+	};
 
 	const submit = (mode: SubmitMode): void => {
 		const sent = draft;
-		sending.run(
-			() => onSubmit(sent, mode),
-			() => {
-				// Keep anything typed while the message was on its way.
-				setDraft((now) => (now === sent ? '' : now));
-			}
-		);
+		const command = parseCommand(sent);
+		if (command === undefined) {
+			sending.run(() => onSubmit(sent, mode), clear(sent));
+			return;
+		}
+		if (command.name === 'stop') {
+			stopping.run(onStop, clear(sent));
+			return;
+		}
+		if (takesArg(command.name) && command.arg !== '') {
+			const { name, arg } = command;
+			sending.run(() => onCommand(name, arg), clear(sent));
+			return;
+		}
+		pick(command);
 	};
 
 	return (
 		<form
-			className="flex flex-col gap-2 border-t border-slate-800 px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]"
+			className="flex flex-col gap-2 px-4 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))]"
 			onSubmit={(event) => {
 				event.preventDefault();
 				if (!blocked) {
@@ -82,20 +113,37 @@ export const Composer = ({ online, running, driving, onSubmit, onStop, onTake }:
 					Use this phone as the keyboard
 				</button>
 			)}
+			<SlashDrawer
+				commands={commands}
+				onLeave={() => {
+					box.current?.focus();
+				}}
+				onPick={pick}
+			/>
 			<label className="sr-only" htmlFor="composer">
 				Message
 			</label>
 			<textarea
+				aria-controls={commands.length === 0 ? undefined : 'slash-commands'}
 				className="max-h-40 min-h-11 resize-none rounded-lg bg-slate-900 px-3 py-2 text-base"
 				enterKeyHint="enter"
 				id="composer"
-				placeholder={online ? 'Ask codeaf…' : 'Waiting for your workstation…'}
+				placeholder={
+					online ? 'Ask codeaf, or type / for commands…' : 'Waiting for your workstation…'
+				}
+				ref={box}
 				rows={2}
 				value={draft}
 				onChange={(change) => {
-					setDraft(change.target.value);
+					onDraft(change.target.value);
 				}}
 				onKeyDown={(key) => {
+					// Down from the box moves into the command list, the way a menu opens.
+					if (key.key === 'ArrowDown' && commands.length > 0) {
+						key.preventDefault();
+						document.querySelector<HTMLElement>('#slash-commands button')?.focus();
+						return;
+					}
 					// Return makes a new line, as on a phone; Ctrl or Cmd with Return sends.
 					if (
 						key.key === 'Enter' &&
