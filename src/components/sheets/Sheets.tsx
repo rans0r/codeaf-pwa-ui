@@ -29,7 +29,12 @@ const EffortSheet = ({
 					? 'How hard the model thinks on the next turn. Auto lets it decide.'
 					: 'This model has no effort setting, so there is nothing to change.'}
 			</p>
-			<div aria-describedby={note} className="grid grid-cols-3 gap-2" role="group">
+			<div
+				aria-describedby={note}
+				aria-label="Effort"
+				className="grid grid-cols-3 gap-2"
+				role="group"
+			>
 				{EFFORTS.map((rung) => (
 					<button
 						aria-pressed={settings?.effort === rung}
@@ -157,42 +162,71 @@ interface QuickSheetProps {
 	readonly open: OpenSheet;
 	readonly session: Session;
 	readonly settings: Settings | undefined;
+	readonly epoch: string | undefined;
 	readonly running: boolean;
-	readonly onClose: () => void;
+	readonly draft: string;
+	/** Whether the sheet opened as `id` is still the one open. */
+	readonly isOpen: (id: number) => boolean;
+	/** Closes the sheet opened as `id`, if it is still the one open. */
+	readonly onClose: (id: number) => void;
 	readonly onReload: () => void;
-	/** A rewind went through: the point's words go back to the composer. */
-	readonly onRewound: (point: RewindPoint) => void;
+	/**
+	 * A rewind went through: the point's words go back to the composer, unless
+	 * the draft is no longer `before` and not empty. False says it was kept.
+	 */
+	readonly onRewound: (point: RewindPoint, before: string) => boolean;
 }
 
-/** The open quick-action sheet. */
+/**
+ * The open quick-action sheet. What an action does when it ends (closing,
+ * refilling the composer) happens only while this same sheet is still open.
+ */
 export const QuickSheet = ({
 	open,
 	session,
 	settings,
+	epoch,
 	running,
+	draft,
+	isOpen,
 	onClose,
 	onReload,
 	onRewound,
-}: QuickSheetProps) => (
-	<Sheet returnTo={open.from} title={TITLES[open.name]} onClose={onClose}>
-		{open.name === 'effort' ? (
-			<EffortSheet settings={settings} onDone={onClose} onSet={session.setEffort} />
-		) : null}
-		{open.name === 'model' ? (
-			<ModelSheet settings={settings} onDone={onClose} onSet={session.setModel} />
-		) : null}
-		{open.name === 'task' ? <TaskSheet onDone={onClose} onStart={session.startTask} /> : null}
-		{open.name === 'rewind' ? (
-			<RewindSheet
-				points={open.points}
-				running={running}
-				onDone={(point) => {
-					onRewound(point);
-					onClose();
-				}}
-				onReload={onReload}
-				onRewind={(point) => session.rewindTo(point.index)}
-			/>
-		) : null}
-	</Sheet>
-);
+}: QuickSheetProps) => {
+	const { id } = open;
+	const done = (): void => {
+		onClose(id);
+	};
+	return (
+		<Sheet returnTo={open.from} title={TITLES[open.name]} onClose={done}>
+			{open.name === 'effort' ? (
+				<EffortSheet settings={settings} onDone={done} onSet={session.setEffort} />
+			) : null}
+			{open.name === 'model' ? (
+				<ModelSheet settings={settings} onDone={done} onSet={session.setModel} />
+			) : null}
+			{open.name === 'task' ? <TaskSheet onDone={done} onStart={session.startTask} /> : null}
+			{open.name === 'rewind' ? (
+				<RewindSheet
+					draft={draft}
+					epoch={epoch}
+					load={open.load}
+					points={open.points}
+					running={running}
+					onDone={(point, before) => {
+						if (!isOpen(id)) {
+							return true;
+						}
+						const placed = onRewound(point, before);
+						if (placed) {
+							done();
+						}
+						return placed;
+					}}
+					onReload={onReload}
+					onRewind={(point) => session.rewindTo(point.index)}
+				/>
+			) : null}
+		</Sheet>
+	);
+};

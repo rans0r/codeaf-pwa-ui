@@ -11,6 +11,8 @@ export type Points =
 	| Readonly<{ state: 'failed'; problem: string }>;
 
 export interface OpenSheet {
+	/** Which opening this is; an action that ends after its sheet closed acts on no other. */
+	readonly id: number;
 	readonly name: SheetName;
 	/** What focus goes back to when the sheet closes. */
 	readonly from: HTMLElement | null;
@@ -21,11 +23,16 @@ export interface OpenSheet {
 
 /**
  * Which quick-action sheet is open. Opening the rewind sheet asks the bridge
- * for its points at once, from the handler that opened it.
+ * for its points at once, from the handler that opened it. Each opening has
+ * an id, and closing names it, so an answer that comes after its sheet was
+ * closed cannot close the one open now.
  */
 export const useSheet = (rewindPoints: () => Promise<readonly RewindPoint[]>) => {
 	const [open, setOpen] = useState<OpenSheet>();
 	const loads = useRef(0);
+	const opened = useRef(0);
+	/** The id of the sheet open now, for answers that land outside a render. */
+	const showing = useRef<number | undefined>(undefined);
 
 	const load = (): number => {
 		loads.current += 1;
@@ -45,7 +52,16 @@ export const useSheet = (rewindPoints: () => Promise<readonly RewindPoint[]>) =>
 	};
 
 	const show = (name: SheetName, from: HTMLElement | null): void => {
-		setOpen({ name, from, points: { state: 'loading' }, load: name === 'rewind' ? load() : 0 });
+		opened.current += 1;
+		const id = opened.current;
+		showing.current = id;
+		setOpen({
+			id,
+			name,
+			from,
+			points: { state: 'loading' },
+			load: name === 'rewind' ? load() : 0,
+		});
 	};
 
 	const reload = (): void => {
@@ -55,9 +71,17 @@ export const useSheet = (rewindPoints: () => Promise<readonly RewindPoint[]>) =>
 		);
 	};
 
-	const close = (): void => {
+	/** Whether the sheet opened as `id` is still the one open. */
+	const isOpen = (id: number): boolean => showing.current === id;
+
+	/** Closes the sheet opened as `id`, if it is still the one open. */
+	const close = (id: number): void => {
+		if (!isOpen(id)) {
+			return;
+		}
+		showing.current = undefined;
 		setOpen(undefined);
 	};
 
-	return { open, show, reload, close };
+	return { open, show, reload, close, isOpen };
 };

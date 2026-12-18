@@ -18,6 +18,15 @@ const trap = (dialog: HTMLElement, key: KeyboardEvent): void => {
 };
 
 /**
+ * Gives focus back to where it came from, or to the composer when that is
+ * gone or disabled (a chip is, while the app waits for the workstation).
+ */
+const giveBack = (to: HTMLElement | null): void => {
+	const usable = to?.isConnected === true && !to.matches(':disabled');
+	(usable ? to : document.getElementById('composer'))?.focus();
+};
+
+/**
  * Takes focus while the sheet is open and gives it back to `returnTo` when it
  * closes. Escape closes it, and Tab stays inside it.
  */
@@ -42,7 +51,7 @@ const useModal = (
 		document.addEventListener('keydown', keys);
 		return () => {
 			document.removeEventListener('keydown', keys);
-			returnTo?.focus();
+			giveBack(returnTo);
 		};
 	});
 };

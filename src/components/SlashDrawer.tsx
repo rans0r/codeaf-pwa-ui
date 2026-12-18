@@ -12,19 +12,21 @@ const sibling = (button: HTMLElement, forward: boolean): HTMLElement | null | un
 interface SlashDrawerProps {
 	readonly commands: readonly Command[];
 	readonly onPick: (command: Command) => void;
-	/** Escape, or ArrowUp from the first row: back to the composer. */
+	/** ArrowUp from the first row, or ArrowDown from the last: back to the composer. */
 	readonly onLeave: () => void;
+	/** Escape: close the list and go back to the composer. */
+	readonly onDismiss: () => void;
 }
 
 /**
  * The commands that match what is typed after a "/". Tapping one, or Return on
- * it, picks it; the arrow keys move between them.
+ * it, picks it; the arrow keys move between them, and Escape closes the list.
  */
-export const SlashDrawer = ({ commands, onPick, onLeave }: SlashDrawerProps) => {
+export const SlashDrawer = ({ commands, onPick, onLeave, onDismiss }: SlashDrawerProps) => {
 	const move = (key: KeyboardEvent<HTMLButtonElement>): void => {
 		if (key.key === 'Escape') {
 			key.preventDefault();
-			onLeave();
+			onDismiss();
 			return;
 		}
 		if (key.key !== 'ArrowDown' && key.key !== 'ArrowUp') {

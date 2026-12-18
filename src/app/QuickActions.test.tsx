@@ -98,6 +98,26 @@ describe('quick-action chips', () => {
 		expect(opener).toHaveFocus();
 	});
 
+	it('leaves the sheet open now alone when an earlier one is answered', async () => {
+		const b = attached();
+		fireEvent.click(chip(/^Effort/));
+		const effort = screen.getByRole('dialog', { name: 'Effort' });
+		const rungs = within(effort).getByRole('group', { name: 'Effort' });
+		fireEvent.click(within(rungs).getByRole('button', { name: 'max' }));
+		fireEvent.keyDown(document, { key: 'Escape' });
+		fireEvent.click(chip(/^Task/));
+		const task = screen.getByRole('dialog', { name: 'Start a task' });
+		fireEvent.change(within(task).getByLabelText('Brief'), { target: { value: 'tidy up' } });
+		act(() => {
+			b.say({ type: 'ack', ref: 'r2' });
+		});
+		await act(async () => {
+			await Promise.resolve();
+		});
+		expect(screen.getByRole('dialog', { name: 'Start a task' })).toBe(task);
+		expect(within(task).getByLabelText('Brief')).toHaveValue('tidy up');
+	});
+
 	it('explains an engine with no effort setting', () => {
 		attached({ settings: { model: 'model-a', effort_supported: false } });
 		fireEvent.click(chip(/^Effort/));
@@ -173,92 +193,6 @@ describe('quick-action chips', () => {
 	});
 });
 
-describe('the rewind sheet', () => {
-	const points = [
-		{ index: 1, label: 'fix the test', said: 'fix the test' },
-		{ index: 3, label: 'and the docs', said: 'and the docs\nplease' },
-	];
-
-	it('lists points newest first and puts the chosen one back in the composer', async () => {
-		const b = attached();
-		const opener = chip(/^Rewind/);
-		fireEvent.click(opener);
-		expect(b.sent().at(-1)).toEqual({ type: 'rewind.list', ref: 'r2' });
-		const sheet = screen.getByRole('dialog', { name: 'Rewind' });
-		expect(within(sheet).getByRole('status')).toHaveTextContent('Loading');
-		act(() => {
-			b.say({ type: 'rewind.points', ref: 'r2', repo: '/w/beta', points });
-		});
-		const list = await within(sheet).findByRole('list', { name: 'Messages, newest first' });
-		const rows = within(list).getAllByRole('button');
-		expect(rows.map((row) => row.textContent)).toEqual(['and the docs', 'fix the test']);
-		fireEvent.click(rows[0] as HTMLElement);
-		expect(
-			within(sheet).getByText('Rewind to here? Everything after it is dropped.')
-		).toHaveFocus();
-		fireEvent.click(within(sheet).getByRole('button', { name: 'Cancel' }));
-		fireEvent.click(
-			within(sheet).getAllByRole('button', { name: 'and the docs' })[0] as HTMLElement
-		);
-		fireEvent.click(within(sheet).getByRole('button', { name: 'Rewind' }));
-		expect(b.sent().at(-1)).toEqual({ type: 'rewind.to', index: 3, ref: 'r3' });
-		expect(within(sheet).getByRole('status')).toHaveTextContent('Rewinding');
-		act(() => {
-			b.say({ type: 'ack', ref: 'r3' });
-		});
-		await waitFor(() => {
-			expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-		});
-		expect(screen.getByLabelText('Message')).toHaveValue('and the docs\nplease');
-		expect(opener).toHaveFocus();
-	});
-
-	it('says why it could not load, and tries again', async () => {
-		const b = attached();
-		fireEvent.click(chip(/^Rewind/));
-		const sheet = screen.getByRole('dialog', { name: 'Rewind' });
-		act(() => {
-			b.say({ type: 'error', ref: 'r2', code: 'failed', message: 'no transcript' });
-		});
-		expect(await within(sheet).findByRole('alert')).toHaveTextContent('no transcript');
-		fireEvent.click(within(sheet).getByRole('button', { name: 'Try again' }));
-		expect(b.sent().at(-1)).toEqual({ type: 'rewind.list', ref: 'r3' });
-		act(() => {
-			b.say({ type: 'error', ref: 'r2', message: 'late' });
-			b.say({ type: 'rewind.points', ref: 'r3', points: [] });
-		});
-		expect(await within(sheet).findByText('Nothing to rewind to yet.')).toBeInTheDocument();
-	});
-
-	it('holds back while a turn runs, and shows a busy refusal', async () => {
-		const b = attached();
-		fireEvent.click(chip(/^Rewind/));
-		const sheet = screen.getByRole('dialog', { name: 'Rewind' });
-		act(() => {
-			b.say({ type: 'rewind.points', ref: 'r2', points });
-		});
-		const row = (await within(sheet).findAllByRole('button', { name: 'fix the test' }))[0];
-		fireEvent.click(row as HTMLElement);
-		act(() => {
-			b.say({ type: 'event', repo: '/w/beta', event: { seq: 2, kind: 'text', text: 'hm' } });
-		});
-		expect(within(sheet).getByRole('button', { name: 'Rewind' })).toBeDisabled();
-		fireEvent.click(within(sheet).getByRole('button', { name: 'Cancel' }));
-		expect(within(sheet).getByText(/Stop it before rewinding/)).toBeInTheDocument();
-		expect(within(sheet).getByRole('button', { name: 'fix the test' })).toBeDisabled();
-		act(() => {
-			b.say({ type: 'event', repo: '/w/beta', event: { seq: 3, kind: 'turn_done' } });
-		});
-		fireEvent.click(within(sheet).getByRole('button', { name: 'fix the test' }));
-		fireEvent.click(within(sheet).getByRole('button', { name: 'Rewind' }));
-		act(() => {
-			b.say({ type: 'error', ref: 'r3', code: 'busy', message: 'a turn is running' });
-		});
-		expect(await within(sheet).findByRole('alert')).toHaveTextContent('a turn is running');
-		expect(screen.getByLabelText('Message')).toHaveValue('');
-	});
-});
-
 describe('slash commands', () => {
 	const type = (text: string) => {
 		fireEvent.change(screen.getByLabelText('Message'), { target: { value: text } });
@@ -284,10 +218,13 @@ describe('slash commands', () => {
 		expect(screen.getByLabelText('Message', { selector: 'textarea' })).toHaveFocus();
 	});
 
-	it('moves through the list with the arrow keys and leaves it with Escape', () => {
+	it('moves through the list with the arrow keys and closes it with Escape', () => {
 		attached();
 		const box = screen.getByLabelText('Message');
+		expect(box).toHaveAttribute('aria-expanded', 'false');
 		type('/');
+		expect(box).toHaveAttribute('aria-expanded', 'true');
+		expect(box).toHaveAttribute('aria-controls', 'slash-commands');
 		fireEvent.keyDown(box, { key: 'ArrowDown' });
 		const rows = within(drawer() as HTMLElement).getAllByRole('button');
 		expect(rows[0]).toHaveFocus();
@@ -297,13 +234,70 @@ describe('slash commands', () => {
 		expect(rows[0]).toHaveFocus();
 		fireEvent.keyDown(rows[0] as HTMLElement, { key: 'ArrowUp' });
 		expect(box).toHaveFocus();
+		(rows[4] as HTMLElement).focus();
+		fireEvent.keyDown(rows[4] as HTMLElement, { key: 'ArrowDown' });
+		expect(box).toHaveFocus();
 		fireEvent.keyDown(box, { key: 'ArrowDown' });
 		fireEvent.keyDown(rows[0] as HTMLElement, { key: 'a' });
 		expect(rows[0]).toHaveFocus();
 		fireEvent.keyDown(rows[0] as HTMLElement, { key: 'Escape' });
 		expect(box).toHaveFocus();
-		fireEvent.keyDown(rows[4] as HTMLElement, { key: 'ArrowDown' });
+		expect(drawer()).not.toBeInTheDocument();
+		expect(box).toHaveAttribute('aria-expanded', 'false');
+		// It stays closed until the draft changes.
+		fireEvent.keyDown(box, { key: 'ArrowDown' });
 		expect(box).toHaveFocus();
+		type('/e');
+		expect(drawer()).toBeInTheDocument();
+		fireEvent.keyDown(box, { key: 'Escape' });
+		expect(drawer()).not.toBeInTheDocument();
+		type('/');
+		expect(drawer()).toBeInTheDocument();
+	});
+
+	it('suggests and runs a command typed after spaces alike', async () => {
+		const b = attached();
+		type('  /ef');
+		expect(within(drawer() as HTMLElement).getAllByRole('button')).toHaveLength(1);
+		type('  /effort high');
+		fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+		expect(b.sent().at(-1)).toEqual({ type: 'settings.effort', effort: 'high', ref: 'r2' });
+		act(() => {
+			b.say({ type: 'ack', ref: 'r2' });
+		});
+		await waitFor(() => {
+			expect(screen.getByLabelText('Message')).toHaveValue('');
+		});
+	});
+
+	it('sends words after /stop or /rewind as a message', async () => {
+		const b = attached();
+		const send = async (text: string, ref: string) => {
+			type(text);
+			fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+			expect(b.sent().at(-1)).toEqual({ type: 'turn.submit', text, mode: 'send', ref });
+			act(() => {
+				b.say({ type: 'ack', ref });
+			});
+			await waitFor(() => {
+				expect(screen.getByLabelText('Message')).toHaveValue('');
+			});
+		};
+		await send('/stop using tabs', 'r2');
+		await send('/rewind the tape', 'r3');
+		expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+	});
+
+	it('refuses an effort or model over more than one line and keeps the draft', () => {
+		const b = attached();
+		type('/model model-b\nand more');
+		fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+		expect(screen.getByRole('alert')).toHaveTextContent('/model takes one line only.');
+		type('/effort high\nlow');
+		fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+		expect(screen.getByRole('alert')).toHaveTextContent('/effort takes one line only.');
+		expect(screen.getByLabelText('Message')).toHaveValue('/effort high\nlow');
+		expect(b.sent()).toHaveLength(1);
 	});
 
 	it('runs a command with an argument instead of sending it, then clears the draft', async () => {

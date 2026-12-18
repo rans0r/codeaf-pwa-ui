@@ -4,6 +4,7 @@ import { bench, hello } from '@/tests/bench';
 
 import { arrived } from './outbox';
 import type { Snapshot } from './protocol';
+import { codeOf } from './session';
 
 const snapshot = (change: Partial<Snapshot> = {}): Snapshot => ({
 	epoch: 'e1',
@@ -114,6 +115,36 @@ describe('session: quick actions', () => {
 			snapshot: snapshot({ epoch: 'e2', seq: 0 }),
 		});
 		expect(b.session.state().folded?.snap.epoch).toBe('e2');
+	});
+
+	it('waits for the snapshot a rewind brings before anything is sent', async () => {
+		const b = attached();
+		expect(b.session.state().rewound).toBe(false);
+		const rewound = b.session.rewindTo(1);
+		b.say({ type: 'ack', ref: 'r2' });
+		await rewound;
+		expect(b.session.state().rewound).toBe(true);
+		b.say({ type: 'state.snapshot', repo: '/w/beta', snapshot: snapshot({ epoch: 'e2' }) });
+		expect(b.session.state().rewound).toBe(false);
+		// A snapshot that comes before the answer has already ended the wait.
+		const again = b.session.rewindTo(1);
+		b.say({ type: 'state.snapshot', repo: '/w/beta', snapshot: snapshot({ epoch: 'e3' }) });
+		b.say({ type: 'ack', ref: 'r3' });
+		await again;
+		expect(b.session.state().rewound).toBe(false);
+	});
+
+	it('gives a refusal the bridge code', async () => {
+		const b = attached();
+		const rewound = b.session.rewindTo(7).catch(codeOf);
+		const model = b.session.setModel('x').catch(codeOf);
+		b.say({ type: 'error', ref: 'r2', code: 'bad_request', message: 'gone' });
+		b.say({ type: 'error', ref: 'r3', message: 'no code' });
+		await expect(rewound).resolves.toBe('bad_request');
+		await expect(model).resolves.toBeUndefined();
+		expect(codeOf(new Error('plain'))).toBeUndefined();
+		expect(codeOf(new Error('odd', { cause: 'busy' }))).toBeUndefined();
+		expect(codeOf('busy')).toBeUndefined();
 	});
 
 	it('keeps settings from the snapshot and replaces them on a settings event', () => {

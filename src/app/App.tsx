@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { type Dispatch, type SetStateAction, useRef, useState } from 'react';
 
 import { Composer } from '@/components/Composer';
 import { Conversation } from '@/components/Conversation';
@@ -27,13 +27,45 @@ const runner = (session: Session, name: ArgCommand, arg: string): Promise<void> 
 	return run[name]();
 };
 
+/**
+ * The composer's draft. It lives with the app, so a rewind can put a message
+ * back in it, and is also kept where an answer that lands outside a render
+ * can read it.
+ */
+const useDraft = () => {
+	const [draft, setDraft] = useState('');
+	const latest = useRef('');
+	const changeDraft: Dispatch<SetStateAction<string>> = (next) => {
+		const value = typeof next === 'function' ? next(latest.current) : next;
+		latest.current = value;
+		setDraft(value);
+	};
+	/**
+	 * Puts a rewound message back, unless the draft was written since Rewind
+	 * was pressed (it is no longer `before` and not empty). False says it was kept.
+	 */
+	const refill = (said: string | undefined, before: string): boolean => {
+		const now = latest.current;
+		if (now.trim() !== '' && now !== before) {
+			return false;
+		}
+		if (said !== undefined) {
+			changeDraft(said);
+		}
+		return true;
+	};
+	return { draft, changeDraft, refill };
+};
+
 export const App = ({ session }: AppProps) => {
 	const state = useSessionState(session);
-	const [draft, setDraft] = useState('');
+	const { draft, changeDraft, refill } = useDraft();
 	const sheet = useSheet(session.rewindPoints);
 	useSubscription(() => wakeOnReturn(session), session);
 	const snap = state.folded?.snap;
-	const online = state.status === 'online' && snap !== undefined;
+	// After a rewind, nothing is sent until the conversation it left comes back.
+	const online = state.status === 'online' && snap !== undefined && !state.rewound;
+	const running = snap?.running ?? false;
 	return (
 		<main className="flex h-full flex-col">
 			<Header state={state} onChoose={session.choose} />
@@ -74,9 +106,9 @@ export const App = ({ session }: AppProps) => {
 					draft={draft}
 					driving={snap?.driving ?? true}
 					online={online}
-					running={snap?.running ?? false}
+					running={running}
 					onCommand={(name, arg) => runner(session, name, arg)}
-					onDraft={setDraft}
+					onDraft={changeDraft}
 					onOpen={sheet.show}
 					onStop={session.stop}
 					onSubmit={session.submit}
@@ -85,17 +117,17 @@ export const App = ({ session }: AppProps) => {
 			</div>
 			{sheet.open === undefined ? null : (
 				<QuickSheet
+					draft={draft}
+					epoch={snap?.epoch}
+					isOpen={sheet.isOpen}
+					key={sheet.open.id}
 					open={sheet.open}
-					running={snap?.running ?? false}
+					running={running}
 					session={session}
 					settings={snap?.settings}
 					onClose={sheet.close}
 					onReload={sheet.reload}
-					onRewound={(point) => {
-						if (point.said !== undefined) {
-							setDraft(point.said);
-						}
-					}}
+					onRewound={(point, before) => refill(point.said, before)}
 				/>
 			)}
 		</main>

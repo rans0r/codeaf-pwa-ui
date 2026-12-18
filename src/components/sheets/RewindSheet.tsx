@@ -1,7 +1,9 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 
-import { useAction } from '@/components/useAction';
+import { messageOf, useAction } from '@/components/useAction';
+import { useSubscription } from '@/lib/effects';
 import type { RewindPoint } from '@/lib/protocol';
+import { codeOf } from '@/lib/session';
 
 import { Outcome, sheetButton } from './Sheet';
 import type { Points } from './useSheet';
@@ -11,27 +13,48 @@ const focusIn = (node: HTMLElement | null): void => {
 	node?.focus();
 };
 
+/** Focuses a row as it appears, or the dialog when the row cannot take it (it is disabled). */
+const focusRow = (node: HTMLElement | null): void => {
+	node?.focus();
+	if (node !== null && document.activeElement !== node) {
+		node.closest<HTMLElement>('[role="dialog"]')?.focus();
+	}
+};
+
+const noop = (): void => undefined;
+
 interface RewindSheetProps {
 	readonly points: Points;
+	/** Which load of the points is shown; a new one drops the point being confirmed. */
+	readonly load: number;
+	/** The conversation's epoch; a rewind from anywhere starts a new one. */
+	readonly epoch: string | undefined;
 	/** A turn is running; the bridge refuses a rewind until it ends. */
 	readonly running: boolean;
+	/** The composer's draft, read when Rewind is pressed. */
+	readonly draft: string;
 	readonly onReload: () => void;
 	readonly onRewind: (point: RewindPoint) => Promise<void>;
-	/** The rewind went through; `point.said` belongs back in the composer. */
-	readonly onDone: (point: RewindPoint) => void;
+	/**
+	 * The rewind went through; `point.said` belongs back in the composer unless
+	 * the draft changed from `before`. False says the draft was kept.
+	 */
+	readonly onDone: (point: RewindPoint, before: string) => boolean;
 }
 
 const Confirm = ({
 	point,
 	running,
+	draft,
 	onRewind,
 	onDone,
 	onCancel,
 }: Readonly<{
 	point: RewindPoint;
 	running: boolean;
+	draft: string;
 	onRewind: RewindSheetProps['onRewind'];
-	onDone: RewindSheetProps['onDone'];
+	onDone: (point: RewindPoint, before: string) => void;
 	onCancel: () => void;
 }>) => {
 	const [problem, setProblem] = useState<string>();
@@ -44,6 +67,11 @@ const Confirm = ({
 			<blockquote className="rounded-lg bg-slate-950 px-3 py-2 text-sm whitespace-pre-wrap text-slate-300">
 				{point.label}
 			</blockquote>
+			{point.said === undefined ? (
+				<p className="text-sm text-slate-400">
+					This message is too long to put back in the composer.
+				</p>
+			) : null}
 			<Outcome busy={rewinding.busy} problem={problem} waiting="Rewinding…" />
 			<div className="flex gap-2">
 				<button
@@ -59,10 +87,11 @@ const Confirm = ({
 					disabled={rewinding.busy || running}
 					type="button"
 					onClick={() => {
+						const before = draft;
 						rewinding.run(
 							() => onRewind(point),
 							() => {
-								onDone(point);
+								onDone(point, before);
 							}
 						);
 					}}
@@ -77,10 +106,13 @@ const Confirm = ({
 const List = ({
 	points,
 	running,
+	focus,
 	onChoose,
 }: Readonly<{
 	points: readonly RewindPoint[];
 	running: boolean;
+	/** The row to focus as the list appears: the one a Cancel came back from. */
+	focus: number | undefined;
 	onChoose: (point: RewindPoint) => void;
 }>) =>
 	points.length === 0 ? (
@@ -92,6 +124,7 @@ const List = ({
 					<button
 						className="flex min-h-11 w-full items-center rounded-lg bg-slate-800 px-3 py-2 text-left active:bg-slate-700 disabled:opacity-40"
 						disabled={running}
+						ref={point.index === focus ? focusRow : undefined}
 						type="button"
 						onClick={() => {
 							onChoose(point);
@@ -104,29 +137,105 @@ const List = ({
 		</ul>
 	);
 
+/**
+ * Reads the list again when it may be out of date: the conversation moved to
+ * a new epoch (a rewind from anywhere), or a turn ended and added a message.
+ */
+const useFresh = (epoch: string | undefined, running: boolean, onReload: () => void): void => {
+	const seen = useRef({ epoch, running });
+	useSubscription(
+		() => {
+			const was = seen.current;
+			seen.current = { epoch, running };
+			if (was.epoch !== epoch || (was.running && !running)) {
+				onReload();
+			}
+			return noop;
+		},
+		`${epoch ?? ''} ${String(running)}`
+	);
+};
+
+/** A view's state that holds only for the load of the list it was made from. */
+type OfLoad<T> = Readonly<{ value: T; load: number }>;
+
 /** The messages the conversation can be cut back to; one is confirmed before anything goes. */
-export const RewindSheet = ({ points, running, onReload, onRewind, onDone }: RewindSheetProps) => {
-	const [chosen, setChosen] = useState<RewindPoint>();
-	if (chosen !== undefined) {
+export const RewindSheet = ({
+	points,
+	load,
+	epoch,
+	running,
+	draft,
+	onReload,
+	onRewind,
+	onDone,
+}: RewindSheetProps) => {
+	const [chosen, setChosen] = useState<OfLoad<RewindPoint>>();
+	const [back, setBack] = useState<OfLoad<number>>();
+	/** Why the list was read again: the chosen point is gone. */
+	const [stale, setStale] = useState<string>();
+	/** The words of a rewind that went through after the draft changed, so the draft was kept. */
+	const [kept, setKept] = useState<string>();
+	useFresh(epoch, running, onReload);
+
+	const point = chosen?.load === load ? chosen.value : undefined;
+	if (point !== undefined) {
 		return (
 			<Confirm
-				point={chosen}
+				draft={draft}
+				point={point}
 				running={running}
 				onCancel={() => {
+					setBack({ value: point.index, load });
 					setChosen(undefined);
 				}}
-				onDone={onDone}
-				onRewind={onRewind}
+				onDone={(done, before) => {
+					if (!onDone(done, before)) {
+						setKept(done.said ?? '');
+						setChosen(undefined);
+					}
+				}}
+				onRewind={(target) =>
+					onRewind(target).catch((error: unknown) => {
+						// The list was read before the conversation changed: read it again.
+						if (codeOf(error) === 'bad_request') {
+							setStale(messageOf(error));
+							onReload();
+						}
+						throw error;
+					})
+				}
 			/>
 		);
 	}
 	return (
 		<>
+			{kept === undefined ? null : (
+				<div className="flex flex-col gap-2">
+					<p className="text-sm text-slate-300 outline-none" ref={focusIn} tabIndex={-1}>
+						Rewound. Your draft changed in the meantime, so it was left as it is. The
+						message you went back to:
+					</p>
+					<blockquote className="max-h-40 overflow-y-auto rounded-lg bg-slate-950 px-3 py-2 text-sm whitespace-pre-wrap text-slate-300">
+						{kept}
+					</blockquote>
+				</div>
+			)}
 			<p className="text-sm text-slate-400">
 				{running
 					? 'A turn is running. Stop it before rewinding.'
 					: 'Pick a message to go back to. It comes back to the composer to edit.'}
 			</p>
+			{stale === undefined ? null : (
+				<p
+					className="text-sm text-rose-300 outline-none"
+					ref={focusIn}
+					role="alert"
+					tabIndex={-1}
+				>
+					{stale} The list has been read again.
+				</p>
+			)}
 			{points.state === 'loading' ? (
 				<p className="text-sm text-slate-400" role="status">
 					Loading messages…
@@ -147,7 +256,15 @@ export const RewindSheet = ({ points, running, onReload, onRewind, onDone }: Rew
 				</>
 			) : null}
 			{points.state === 'ready' ? (
-				<List points={points.points} running={running} onChoose={setChosen} />
+				<List
+					focus={back?.load === load ? back.value : undefined}
+					points={points.points}
+					running={running}
+					onChoose={(picked) => {
+						setStale(undefined);
+						setChosen({ value: picked, load });
+					}}
+				/>
 			) : null}
 		</>
 	);

@@ -5,6 +5,7 @@ import { useAction } from '@/components/useAction';
 import {
 	type ArgCommand,
 	type Command,
+	oneLine,
 	parseCommand,
 	type SheetName,
 	suggest,
@@ -54,8 +55,16 @@ export const Composer = ({
 	const sending = useAction(setProblem);
 	const stopping = useAction(setProblem);
 	const taking = useAction(setProblem);
+	/** The draft the command list was closed on with Escape; it stays closed until the draft changes. */
+	const [dismissed, setDismissed] = useState<string>();
 	const blocked = !online || sending.busy || draft.trim() === '';
-	const commands = online ? suggest(draft) : [];
+	const commands = online && draft !== dismissed ? suggest(draft) : [];
+	const listing = commands.length > 0;
+
+	const dismiss = (): void => {
+		setDismissed(draft);
+		box.current?.focus();
+	};
 
 	/** Clears the draft once it is done with, keeping anything typed since. */
 	const clear = (sent: string) => (): void => {
@@ -85,6 +94,10 @@ export const Composer = ({
 		}
 		if (takesArg(command.name) && command.arg !== '') {
 			const { name, arg } = command;
+			if (oneLine(name) && arg.includes('\n')) {
+				setProblem(`/${name} takes one line only.`);
+				return;
+			}
 			sending.run(() => onCommand(name, arg), clear(sent));
 			return;
 		}
@@ -115,6 +128,7 @@ export const Composer = ({
 			)}
 			<SlashDrawer
 				commands={commands}
+				onDismiss={dismiss}
 				onLeave={() => {
 					box.current?.focus();
 				}}
@@ -124,7 +138,9 @@ export const Composer = ({
 				Message
 			</label>
 			<textarea
-				aria-controls={commands.length === 0 ? undefined : 'slash-commands'}
+				aria-autocomplete="list"
+				aria-controls={listing ? 'slash-commands' : undefined}
+				aria-expanded={listing}
 				className="max-h-40 min-h-11 resize-none rounded-lg bg-slate-900 px-3 py-2 text-base"
 				enterKeyHint="enter"
 				id="composer"
@@ -132,6 +148,8 @@ export const Composer = ({
 					online ? 'Ask codeaf, or type / for commands…' : 'Waiting for your workstation…'
 				}
 				ref={box}
+				// A box with a list of commands that opens as "/" is typed, so it says whether it is open.
+				role="combobox"
 				rows={2}
 				value={draft}
 				onChange={(change) => {
@@ -139,9 +157,14 @@ export const Composer = ({
 				}}
 				onKeyDown={(key) => {
 					// Down from the box moves into the command list, the way a menu opens.
-					if (key.key === 'ArrowDown' && commands.length > 0) {
+					if (key.key === 'ArrowDown' && listing) {
 						key.preventDefault();
 						document.querySelector<HTMLElement>('#slash-commands button')?.focus();
+						return;
+					}
+					if (key.key === 'Escape' && listing) {
+						key.preventDefault();
+						dismiss();
 						return;
 					}
 					// Return makes a new line, as on a phone; Ctrl or Cmd with Return sends.

@@ -38,6 +38,8 @@ export interface SessionState {
 	readonly problem?: string | undefined;
 	/** The bridge speaks a newer wire than this app was built for. */
 	readonly outdated: boolean;
+	/** A rewind went through and the snapshot it brings has not come yet: nothing to send to. */
+	readonly rewound: boolean;
 }
 
 /** An open WebSocket, as far as a session needs one. */
@@ -80,7 +82,11 @@ export interface Session {
 	readonly setModel: (model: string) => Promise<void>;
 	/** The messages the conversation can be cut back to, oldest first. */
 	readonly rewindPoints: () => Promise<readonly RewindPoint[]>;
-	/** Cuts the conversation back to a point; the bridge then sends a fresh snapshot. */
+	/**
+	 * Cuts the conversation back to a point; the bridge then sends a fresh
+	 * snapshot, and `rewound` holds until it comes. A refusal's code is
+	 * `bad_request` when the point is gone (see `codeOf`).
+	 */
 	readonly rewindTo: (index: number) => Promise<void>;
 	/** Starts a background task; a leading `solo` runs it on one worker. */
 	readonly startTask: (brief: string) => Promise<void>;
@@ -118,6 +124,21 @@ const backoff = (tries: number): number => Math.min(RETRY_FIRST * 2 ** tries, RE
 const messageOf = (error: unknown): string =>
 	error instanceof Error ? error.message : String(error);
 
+/** The bridge's refusal, with its code where it gave one. */
+const refusal = (message: string, code: string | undefined): Error =>
+	new Error(message, { cause: { code } });
+
+/** The code of an error the bridge answered an action with, such as `bad_request`. */
+export const codeOf = (error: unknown): string | undefined => {
+	const cause: unknown = error instanceof Error ? error.cause : undefined;
+	return typeof cause === 'object' &&
+		cause !== null &&
+		'code' in cause &&
+		typeof cause.code === 'string'
+		? cause.code
+		: undefined;
+};
+
 const pick = (
 	repos: readonly Repo[],
 	wanted: readonly (string | undefined)[]
@@ -148,6 +169,7 @@ export const createSession = (ports: Ports): Session => {
 		repos: [],
 		outbox: [],
 		outdated: false,
+		rewound: false,
 	});
 	const listeners = new Set<() => void>();
 	const waiters = createWaiters();
@@ -172,6 +194,8 @@ export const createSession = (ports: Ports): Session => {
 	const cancelSettled = cell(noop);
 	const cancelHeartbeat = cell(noop);
 	const cancelProbe = cell(noop);
+	/** Snapshots taken, so a rewind's answer can tell whether its snapshot came first. */
+	const snapshots = cell(0);
 	/** Opening a link, which losing one calls before it is defined. */
 	const reopen = cell(noop);
 
@@ -304,7 +328,9 @@ export const createSession = (ports: Ports): Session => {
 			return;
 		}
 		const before = current.current.folded?.snap.epoch;
+		snapshots.current += 1;
 		update({
+			rewound: false,
 			folded: startFold(snapshot),
 			outbox: reconcile(
 				current.current.outbox,
@@ -340,7 +366,7 @@ export const createSession = (ports: Ports): Session => {
 	const onError = (frame: Extract<Frame, Readonly<{ type: 'error' }>>): void => {
 		const message = frame.message ?? 'The bridge refused that.';
 		unoffered.current = frame.code === 'not_offered' && frame.ref === attachRef.current;
-		const answered = settle(frame.ref, new Error(message));
+		const answered = settle(frame.ref, refusal(message, frame.code));
 		if (frame.code === 'resync') {
 			reattach();
 			return;
@@ -515,7 +541,14 @@ export const createSession = (ports: Ports): Session => {
 			ask({ type: 'rewind.list' }).then((frame) =>
 				frame.type === 'rewind.points' ? frame.points : []
 			),
-		rewindTo: (index) => request({ type: 'rewind.to', index }),
+		rewindTo: (index) => {
+			const taken = snapshots.current;
+			return request({ type: 'rewind.to', index }).then(() => {
+				if (snapshots.current === taken) {
+					update({ rewound: true });
+				}
+			});
+		},
 		startTask: (brief) => request({ type: 'task.start', brief }),
 		choose: (repo) => {
 			chosen.current = repo;

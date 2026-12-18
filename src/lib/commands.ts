@@ -1,7 +1,9 @@
 /**
  * The composer's slash commands. The engine reads "/effort high" sent as a
  * message as words to the model, so the app runs these itself, through the
- * bridge's own actions, and sends any other "/word" on as a message.
+ * bridge's own actions, and sends any other "/word" on as a message. So are
+ * words after a command that takes none ("/stop doing that"): they read as a
+ * message, not as a command.
  */
 
 /** The quick actions that open a sheet. */
@@ -25,24 +27,36 @@ const COMMANDS: readonly Command[] = [
 	{ name: 'stop', hint: 'Stop the running turn' },
 ];
 
-/** The commands that start with what is typed, while the command's word is being typed. */
+export const takesArg = (name: CommandName): name is ArgCommand =>
+	name === 'effort' || name === 'model' || name === 'task';
+
+/** The commands whose argument is one line: a rung or a model's name. */
+export const oneLine = (name: CommandName): boolean => name === 'effort' || name === 'model';
+
+/**
+ * The commands that start with what is typed, while the command's word is
+ * being typed. Leading spaces are ignored, as `parseCommand` ignores them.
+ */
 export const suggest = (draft: string): readonly Command[] => {
-	if (!/^\/\S*$/u.test(draft)) {
+	const typed = draft.trimStart().toLowerCase();
+	if (!/^\/\S*$/u.test(typed)) {
 		return [];
 	}
-	const typed = draft.toLowerCase();
 	return COMMANDS.filter((command) => `/${command.name}`.startsWith(typed));
 };
 
-/** A known command and what follows it, or undefined for anything else. */
+/**
+ * A known command and what follows it, or undefined for anything else,
+ * including words after a command that takes none.
+ */
 export const parseCommand = (
 	text: string
 ): Readonly<{ name: CommandName; arg: string }> | undefined => {
-	const match = /^\/(\S+)(?:\s+([\s\S]*))?$/u.exec(text.trim());
+	const match = /^\/(\S+)(?:\s+([\s\S]*))?$/u.exec(text.trimStart());
 	const word = match?.[1]?.toLowerCase();
 	const found = COMMANDS.find((command) => command.name === word);
-	return found === undefined ? undefined : { name: found.name, arg: (match?.[2] ?? '').trim() };
+	const arg = (match?.[2] ?? '').trim();
+	return found === undefined || (!takesArg(found.name) && arg !== '')
+		? undefined
+		: { name: found.name, arg };
 };
-
-export const takesArg = (name: CommandName): name is ArgCommand =>
-	name === 'effort' || name === 'model' || name === 'task';
