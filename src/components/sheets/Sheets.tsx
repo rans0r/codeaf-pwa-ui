@@ -1,4 +1,4 @@
-import { useId, useState } from 'react';
+import { useId, useRef, useState } from 'react';
 
 import { useAction } from '@/components/useAction';
 import type { SheetName } from '@/lib/commands';
@@ -12,6 +12,9 @@ import type { OpenSheet } from './useSheet';
 const field = 'min-h-11 w-full rounded-lg bg-slate-950 px-3 py-2 text-base';
 
 type Done = () => void;
+
+/** A message rewound to but kept out of a changed draft, with the project it was rewound in. */
+export type Kept = Readonly<{ point: RewindPoint; repo: string | undefined }>;
 
 const EffortSheet = ({
 	settings,
@@ -177,14 +180,18 @@ interface QuickSheetProps {
 	 * the draft is no longer `before` and not empty. False says it was kept.
 	 */
 	readonly onRewound: (point: RewindPoint, before: string) => boolean;
-	/** A rewind went through after its sheet closed, and the draft was kept: show the point elsewhere. */
-	readonly onKept: (point: RewindPoint) => void;
+	/**
+	 * A rewind went through after its sheet closed, and the draft was kept: show
+	 * the point elsewhere. Undefined clears it, as a new rewind starts or ends.
+	 */
+	readonly onKept: (kept: Kept | undefined) => void;
 }
 
 /**
  * The open quick-action sheet. Closing when an action ends happens only while
  * this same sheet is still open; a rewind's message goes back to the composer
- * either way, since the refill keeps a draft that changed.
+ * either way, since the refill keeps a draft that changed, but only while the
+ * project it was rewound in is still the one shown.
  */
 export const QuickSheet = ({
 	open,
@@ -201,6 +208,8 @@ export const QuickSheet = ({
 	onKept,
 }: QuickSheetProps) => {
 	const { id } = open;
+	/** The project the rewind in flight was pressed in; the sheet runs one at a time. */
+	const rewoundIn = useRef<string | undefined>(undefined);
 	const done = (): void => {
 		onClose(id);
 	};
@@ -222,18 +231,25 @@ export const QuickSheet = ({
 					points={open.points}
 					running={running}
 					onDone={(point, before) => {
+						const repo = rewoundIn.current;
+						// Another project is shown now: its draft is not this rewind's to touch.
+						if (repo !== session.state().repo) {
+							return true;
+						}
 						const placed = onRewound(point, before);
 						const showing = isOpen(id);
 						if (placed && showing) {
 							done();
 						}
-						if (!placed && !showing) {
-							onKept(point);
-						}
+						onKept(!placed && !showing ? { point, repo } : undefined);
 						return placed;
 					}}
 					onReload={onReload}
-					onRewind={(point) => session.rewindTo(point.index)}
+					onRewind={(point) => {
+						rewoundIn.current = session.state().repo;
+						onKept(undefined);
+						return session.rewindTo(point.index);
+					}}
 				/>
 			) : null}
 		</Sheet>

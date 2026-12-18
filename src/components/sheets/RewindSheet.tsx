@@ -40,7 +40,8 @@ interface RewindSheetProps {
 	readonly onRewind: (point: RewindPoint) => Promise<void>;
 	/**
 	 * The rewind went through; `point.said` belongs back in the composer unless
-	 * the draft changed from `before`. False says the draft was kept.
+	 * the draft changed from `before`. False says the draft was kept, and the
+	 * sheet shows the message instead.
 	 */
 	readonly onDone: (point: RewindPoint, before: string) => boolean;
 }
@@ -147,16 +148,18 @@ type Freshness = Readonly<{ epoch: string | undefined; running: boolean; online:
  * Reads the list again when it may be out of date: the conversation moved to
  * a new epoch (a rewind from anywhere), a turn ended and added a message, or
  * the link came back (a reconnect that replays the same epoch included).
+ * `onReload` hears whether the link coming back was a reason.
  */
-const useFresh = (now: Freshness, onReload: () => void): void => {
+const useFresh = (now: Freshness, onReload: (reconnected: boolean) => void): void => {
 	const seen = useRef(now);
 	const { epoch, running, online } = now;
 	useSubscription(
 		() => {
 			const was = seen.current;
 			seen.current = now;
-			if (was.epoch !== epoch || (was.running && !running) || (!was.online && online)) {
-				onReload();
+			const reconnected = !was.online && online;
+			if (was.epoch !== epoch || (was.running && !running) || reconnected) {
+				onReload(reconnected);
 			}
 			return noop;
 		},
@@ -181,13 +184,19 @@ export const RewindSheet = ({
 }: RewindSheetProps) => {
 	const [chosen, setChosen] = useState<OfLoad<RewindPoint>>();
 	const [back, setBack] = useState<OfLoad<number>>();
-	/** Why the list was read again: the chosen point is gone. */
+	/** Why the list was read again under the point being confirmed, which is gone. */
 	const [stale, setStale] = useState<string>();
 	/** The words of a rewind that went through after the draft changed, so the draft was kept. */
 	const [kept, setKept] = useState<RewindPoint>();
-	useFresh({ epoch, running, online }, onReload);
-
 	const point = chosen?.load === load ? chosen.value : undefined;
+	useFresh({ epoch, running, online }, (reconnected) => {
+		// A reconnect drops the point being confirmed with the old list; say so rather than lose it quietly.
+		if (reconnected && point !== undefined) {
+			setStale('The connection dropped; the list has been read again.');
+		}
+		onReload();
+	});
+
 	if (point !== undefined) {
 		return (
 			<Confirm
@@ -208,7 +217,7 @@ export const RewindSheet = ({
 					onRewind(target).catch((error: unknown) => {
 						// The list was read before the conversation changed: read it again.
 						if (codeOf(error) === 'bad_request') {
-							setStale(messageOf(error));
+							setStale(`${messageOf(error)} The list has been read again.`);
 							onReload();
 						}
 						throw error;
@@ -240,7 +249,7 @@ export const RewindSheet = ({
 					role="alert"
 					tabIndex={-1}
 				>
-					{stale} The list has been read again.
+					{stale}
 				</p>
 			)}
 			{points.state === 'loading' ? (

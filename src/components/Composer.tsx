@@ -17,7 +17,10 @@ interface ComposerProps {
 	readonly online: boolean;
 	readonly running: boolean;
 	readonly driving: boolean;
-	/** A rewind went through and the conversation it left has not come back yet. */
+	/**
+	 * A rewind went through, the link is up and the conversation it left has not
+	 * come back yet. Offline, the box says it waits for the workstation instead.
+	 */
 	readonly rewound: boolean;
 	/** The draft lives with the app, so a rewind can put a message back in it. */
 	readonly draft: string;

@@ -3,16 +3,15 @@ import { type Dispatch, type SetStateAction, useRef, useState } from 'react';
 import { Composer } from '@/components/Composer';
 import { Conversation } from '@/components/Conversation';
 import { Header } from '@/components/Header';
-import { KeptNotice } from '@/components/KeptNotice';
+import { KeptNotice, KeptStatus } from '@/components/KeptNotice';
 import { Questions } from '@/components/Questions';
 import { QuickActions } from '@/components/QuickActions';
-import { QuickSheet } from '@/components/sheets/Sheets';
+import { type Kept, QuickSheet } from '@/components/sheets/Sheets';
 import { useSheet } from '@/components/sheets/useSheet';
 import { wakeOnReturn } from '@/lib/browser';
 import type { ArgCommand } from '@/lib/commands';
 import { useSubscription } from '@/lib/effects';
-import type { RewindPoint } from '@/lib/protocol';
-import type { Session } from '@/lib/session';
+import type { Session, SessionState } from '@/lib/session';
 import { useSessionState } from '@/lib/useSession';
 
 interface AppProps {
@@ -59,12 +58,24 @@ const useDraft = () => {
 	return { draft, changeDraft, refill };
 };
 
+/** A rewind's conversation has not come back while the link is up; offline, the box says it waits. */
+const catchingUp = (state: SessionState): boolean => state.rewound && state.status === 'online';
+
+/**
+ * A message rewound to after its sheet closed, kept out of a draft that
+ * changed. It belongs to the project it was rewound in, and shows only there.
+ */
+const useKept = (repo: string | undefined) => {
+	const [kept, setKept] = useState<Kept>();
+	const shown = kept !== undefined && kept.repo === repo ? kept.point : undefined;
+	return { shown, setKept };
+};
+
 export const App = ({ session }: AppProps) => {
 	const state = useSessionState(session);
 	const { draft, changeDraft, refill } = useDraft();
 	const sheet = useSheet(session.rewindPoints);
-	/** A message rewound to after its sheet closed, kept out of a draft that changed. */
-	const [kept, setKept] = useState<RewindPoint>();
+	const { shown, setKept } = useKept(state.repo);
 	useSubscription(() => wakeOnReturn(session), session);
 	const snap = state.folded?.snap;
 	// After a rewind, nothing is sent until the conversation it left comes back.
@@ -105,8 +116,9 @@ export const App = ({ session }: AppProps) => {
 				onRespond={session.respond}
 			/>
 			<div className="border-t border-slate-800">
+				<KeptStatus point={shown} />
 				<KeptNotice
-					point={kept}
+					point={shown}
 					onDismiss={() => {
 						setKept(undefined);
 					}}
@@ -121,13 +133,17 @@ export const App = ({ session }: AppProps) => {
 					draft={draft}
 					driving={snap?.driving ?? true}
 					online={online}
-					rewound={state.rewound}
+					rewound={catchingUp(state)}
 					running={running}
 					onCommand={(name, arg) => runner(session, name, arg)}
 					onDraft={changeDraft}
 					onOpen={sheet.show}
 					onStop={session.stop}
-					onSubmit={session.submit}
+					onSubmit={(text, mode) => {
+						// A message sent moves on from the rewind the notice was about.
+						setKept(undefined);
+						return session.submit(text, mode);
+					}}
 					onTake={session.take}
 				/>
 			</div>

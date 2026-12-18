@@ -345,4 +345,186 @@ describe('the rewind sheet', () => {
 		expect(composer()).toHaveValue('typed meanwhile');
 		expect(screen.getByRole('dialog', { name: 'Rewind' })).toBe(sheet);
 	});
+	it('drops a confirm that a reconnect read the list again under, and says so', async () => {
+		const b = attached();
+		const sheet = await opened(b);
+		fireEvent.click(row(sheet, 'and the docs'));
+		expect(within(sheet).getByRole('button', { name: 'Rewind' })).toBeInTheDocument();
+		act(() => {
+			b.last().handlers.close();
+		});
+		// Offline, the choice stays; the link coming back reads the list again under it.
+		expect(within(sheet).getByRole('button', { name: 'Rewind' })).toBeInTheDocument();
+		act(() => {
+			b.advance(500);
+			b.say(hello);
+		});
+		const alert = await within(sheet).findByRole('alert');
+		expect(alert).toHaveTextContent('The connection dropped; the list has been read again.');
+		expect(alert).toHaveFocus();
+		expect(within(sheet).queryByRole('button', { name: 'Rewind' })).not.toBeInTheDocument();
+		const asked = b.sent().at(-1) as Readonly<{ type: string; ref: string }>;
+		expect(asked.type).toBe('rewind.list');
+		act(() => {
+			b.say({ type: 'rewind.points', ref: asked.ref, points });
+		});
+		fireEvent.click(await within(sheet).findByRole('button', { name: 'fix the test' }));
+		expect(within(sheet).queryByRole('alert')).not.toBeInTheDocument();
+	});
+
+	it('says it waits for the workstation, not that it is catching up, while offline after a rewind', async () => {
+		const b = attached();
+		const sheet = await opened(b);
+		fireEvent.click(row(sheet, 'and the docs'));
+		fireEvent.click(within(sheet).getByRole('button', { name: 'Rewind' }));
+		act(() => {
+			b.say({ type: 'ack', ref: 'r3' });
+		});
+		await waitFor(() => {
+			expect(composer()).toHaveAttribute('placeholder', 'Catching up after the rewind…');
+		});
+		act(() => {
+			b.last().handlers.close();
+		});
+		expect(composer()).toHaveAttribute('placeholder', 'Waiting for your workstation…');
+		act(() => {
+			b.advance(500);
+			b.say(hello);
+		});
+		expect(composer()).toHaveAttribute('placeholder', 'Catching up after the rewind…');
+	});
+});
+
+describe('the kept message above the composer', () => {
+	const notice = () => screen.queryByRole('region', { name: /You went back to this message/ });
+	const status = () => document.getElementById('kept-status') as HTMLElement;
+	const keptText =
+		'Rewound. Your draft was kept; the message you went back to is above the composer.';
+
+	/** Rewinds with the sheet closed and a draft typed meanwhile, so the message is kept above the composer. */
+	const keptAbove = async (b: ReturnType<typeof bench>) => {
+		const sheet = await opened(b);
+		fireEvent.click(row(sheet, 'and the docs'));
+		fireEvent.click(within(sheet).getByRole('button', { name: 'Rewind' }));
+		fireEvent.keyDown(document, { key: 'Escape' });
+		fireEvent.change(composer(), { target: { value: 'something new' } });
+		act(() => {
+			b.say({ type: 'ack', ref: 'r3' });
+		});
+		return screen.findByRole('region', { name: /You went back to this message/ });
+	};
+
+	/** The rewound conversation arrives, so the app can send and rewind again. */
+	const caughtUp = (b: ReturnType<typeof bench>) => {
+		act(() => {
+			b.say({ type: 'error', repo: '/w/beta', code: 'resync', message: 'rewound' });
+		});
+		const attach = b.sent().at(-1) as Readonly<{ ref: string }>;
+		act(() => {
+			b.say({
+				type: 'state.snapshot',
+				ref: attach.ref,
+				repo: '/w/beta',
+				snapshot: snapshot({ epoch: 'e2', seq: 0 }),
+			});
+		});
+	};
+
+	it('announces through a status that is there before its text', async () => {
+		const b = attached();
+		const before = status();
+		expect(before).toHaveAttribute('role', 'status');
+		expect(before).toHaveTextContent(/^$/);
+		const shown = await keptAbove(b);
+		expect(status()).toBe(before);
+		expect(before).toHaveTextContent(keptText);
+		// The notice's own words are a plain paragraph, not a second status.
+		expect(within(shown).queryByRole('status')).not.toBeInTheDocument();
+		fireEvent.click(within(shown).getByRole('button', { name: 'Dismiss' }));
+		expect(before).toHaveTextContent(/^$/);
+	});
+
+	it('leaves another project alone when the project changed between Rewind and its answer', async () => {
+		const b = attached();
+		const sheet = await opened(b);
+		fireEvent.click(row(sheet, 'and the docs'));
+		fireEvent.click(within(sheet).getByRole('button', { name: 'Rewind' }));
+		fireEvent.keyDown(document, { key: 'Escape' });
+		fireEvent.change(screen.getByLabelText('Project'), { target: { value: '/w/alpha' } });
+		expect(b.sent().at(-1)).toMatchObject({ type: 'session.attach', repo: '/w/alpha' });
+		act(() => {
+			b.say({ type: 'ack', ref: 'r3' });
+		});
+		// The rewind settles, and the empty draft is not filled from beta's message.
+		await waitFor(() => {
+			expect(b.session.state().rewound).toBe(true);
+		});
+		expect(composer()).toHaveValue('');
+		expect(notice()).not.toBeInTheDocument();
+		expect(status()).toHaveTextContent(/^$/);
+	});
+
+	it('shows no notice in another project for a draft typed there before the answer', async () => {
+		const b = attached();
+		const sheet = await opened(b);
+		fireEvent.click(row(sheet, 'and the docs'));
+		fireEvent.click(within(sheet).getByRole('button', { name: 'Rewind' }));
+		fireEvent.keyDown(document, { key: 'Escape' });
+		fireEvent.change(screen.getByLabelText('Project'), { target: { value: '/w/alpha' } });
+		fireEvent.change(composer(), { target: { value: 'for alpha' } });
+		act(() => {
+			b.say({ type: 'ack', ref: 'r3' });
+		});
+		await waitFor(() => {
+			expect(b.session.state().rewound).toBe(true);
+		});
+		expect(composer()).toHaveValue('for alpha');
+		expect(notice()).not.toBeInTheDocument();
+		expect(status()).toHaveTextContent(/^$/);
+	});
+
+	it('shows the notice only in the project it was kept in', async () => {
+		const b = attached();
+		await keptAbove(b);
+		fireEvent.change(screen.getByLabelText('Project'), { target: { value: '/w/alpha' } });
+		expect(notice()).not.toBeInTheDocument();
+		expect(status()).toHaveTextContent(/^$/);
+	});
+
+	it('clears the notice when another rewind starts, and keeps it clear when that one ends', async () => {
+		const b = attached();
+		await keptAbove(b);
+		caughtUp(b);
+		fireEvent.click(chip(/^Rewind/));
+		const sheet = screen.getByRole('dialog', { name: 'Rewind' });
+		const listed = b.sent().at(-1) as Readonly<{ ref: string }>;
+		act(() => {
+			b.say({ type: 'rewind.points', ref: listed.ref, repo: '/w/beta', points });
+		});
+		fireEvent.click(await within(sheet).findByRole('button', { name: 'fix the test' }));
+		fireEvent.click(within(sheet).getByRole('button', { name: 'Rewind' }));
+		expect(notice()).not.toBeInTheDocument();
+		expect(status()).toHaveTextContent(/^$/);
+		const rewind = b.sent().at(-1) as Readonly<{ type: string; ref: string }>;
+		expect(rewind.type).toBe('rewind.to');
+		fireEvent.change(composer(), { target: { value: 'typed meanwhile' } });
+		act(() => {
+			b.say({ type: 'ack', ref: rewind.ref });
+		});
+		// The draft changed while the sheet stayed open, so the sheet shows the message.
+		await within(sheet).findByText(/Your draft changed in the meantime/);
+		expect(notice()).not.toBeInTheDocument();
+		expect(status()).toHaveTextContent(/^$/);
+		expect(composer()).toHaveValue('typed meanwhile');
+	});
+
+	it('clears the notice when a message is sent', async () => {
+		const b = attached();
+		await keptAbove(b);
+		caughtUp(b);
+		fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+		expect(b.sent().at(-1)).toMatchObject({ type: 'turn.submit', text: 'something new' });
+		expect(notice()).not.toBeInTheDocument();
+		expect(status()).toHaveTextContent(/^$/);
+	});
 });

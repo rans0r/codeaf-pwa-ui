@@ -15,6 +15,18 @@ export const KeptQuote = ({ point }: Readonly<{ point: RewindPoint }>) => (
 	</>
 );
 
+/**
+ * Says that a message was kept out of the draft. It is always mounted, and only
+ * its text changes, so the screen reader hears it as it is set.
+ */
+export const KeptStatus = ({ point }: Readonly<{ point: RewindPoint | undefined }>) => (
+	<p className="sr-only" id="kept-status" role="status">
+		{point === undefined
+			? ''
+			: 'Rewound. Your draft was kept; the message you went back to is above the composer.'}
+	</p>
+);
+
 const button = 'min-h-11 rounded-lg px-4 font-medium active:opacity-80';
 
 interface KeptNoticeProps {
@@ -27,7 +39,9 @@ interface KeptNoticeProps {
 
 /**
  * A rewind that went through after its sheet closed, while the draft had
- * changed: the draft stays, and the message gone back to waits here.
+ * changed: the draft stays, and the message gone back to waits here. The app
+ * announces it through `KeptStatus`, since a status mounted with its text
+ * already in it may not be read out.
  */
 export const KeptNotice = ({ point, onUse, onDismiss }: KeptNoticeProps) => {
 	const heading = useId();
@@ -37,7 +51,7 @@ export const KeptNotice = ({ point, onUse, onDismiss }: KeptNoticeProps) => {
 	const { said } = point;
 	return (
 		<section aria-labelledby={heading} className="flex flex-col gap-2 px-4 pt-2">
-			<p className="text-sm text-slate-300" id={heading} role="status">
+			<p className="text-sm text-slate-300" id={heading}>
 				You went back to this message; your draft was kept:
 			</p>
 			<KeptQuote point={point} />
