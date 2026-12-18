@@ -523,8 +523,16 @@ describe('the kept message above the composer', () => {
 		await keptAbove(b);
 		caughtUp(b);
 		fireEvent.click(screen.getByRole('button', { name: 'Send' }));
-		expect(b.sent().at(-1)).toMatchObject({ type: 'turn.submit', text: 'something new' });
-		expect(notice()).not.toBeInTheDocument();
+		const sent = b.sent().at(-1);
+		expect(sent).toMatchObject({ type: 'turn.submit', text: 'something new' });
+		// Until the bridge takes it, the notice may hold the only copy.
+		expect(notice()).toBeInTheDocument();
+		act(() => {
+			b.say({ type: 'ack', ref: sent?.ref ?? '' });
+		});
+		await waitFor(() => {
+			expect(notice()).not.toBeInTheDocument();
+		});
 		expect(status()).toHaveTextContent(/^$/);
 	});
 });

@@ -139,11 +139,13 @@ export const App = ({ session }: AppProps) => {
 					onDraft={changeDraft}
 					onOpen={sheet.show}
 					onStop={session.stop}
-					onSubmit={(text, mode) => {
-						// A message sent moves on from the rewind the notice was about.
-						setKept(undefined);
-						return session.submit(text, mode);
-					}}
+					onSubmit={(text, mode) =>
+						// A message sent moves on from the rewind the notice was about;
+						// one refused leaves the notice, which may hold the only copy.
+						session.submit(text, mode).then(() => {
+							setKept(undefined);
+						})
+					}
 					onTake={session.take}
 				/>
 			</div>
