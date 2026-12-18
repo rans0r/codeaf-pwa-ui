@@ -42,7 +42,8 @@ Every change goes through a pull request. CI must pass before merge, and PRs are
 ```
 src/
   app/          the app shell and the views it switches between
-  components/   UI: chat stream, approval sheet, quick actions, project switcher
+  components/   UI: chat stream, questions and approval cards, quick-action chips, slash drawer, project switcher
+    sheets/     the quick actions' bottom sheets (effort, model, rewind, task)
   lib/          non-UI code: WebSocket client, protocol types, state, cells, timers, effects
   tests/        test setup and doubles (a fake bridge); only tests import these
   sw.ts         service worker (app-shell caching; push later)
@@ -55,5 +56,9 @@ The `codeaf pwa` bridge serves `dist/`. It must send `sw.js`, `index.html` and `
 
 ## The bridge's contract
 
-`src/lib/protocol.ts` mirrors `internal/pwabridge/protocol.go` in [rans0r/codeaf-pwa-fork](https://github.com/rans0r/codeaf-pwa-fork), and `src/lib/fold.ts` folds events the way `fold.go` does there. `src/lib/testdata/fold.json` is a copy of the bridge's `internal/pwabridge/testdata/fold.json`: both sides run the same cases. When the bridge changes either, copy the fixture across unchanged (Prettier leaves it alone, so `cmp` can check it) and make the tests pass here too.
+`src/lib/protocol.ts` mirrors `internal/pwabridge/protocol.go` in [rans0r/codeaf-pwa-fork](https://github.com/rans0r/codeaf-pwa-fork), and `src/lib/fold.ts` folds events the way `fold.go` does there. The app covers every action the bridge takes: `session.attach`, `turn.submit`, `turn.cancel`, `question.answer`, `approval.respond` (consent questions, drawn as approval cards), `keyboard.take`, `ping`, and the quick actions `settings.effort`, `settings.model`, `rewind.list` (answered by a `rewind.points` frame, matched by ref), `rewind.to` and `task.start`. Each has a method on the session (`src/lib/session.ts`) that settles when the bridge answers its ref.
+
+The chips above the composer and the composer's slash commands (`src/lib/commands.ts`) use those quick actions, because the engine reads `/effort high` sent as a message as words to the model. A known command with an argument runs at once (`/effort` and `/model` take one line only), a bare one opens its sheet, and any other `/word`, or `/stop` or `/rewind` followed by words, is sent as a message.
+
+A `said` event carries the ref of the `turn.submit` that produced it, and the outbox lets go of exactly that message; with no ref it falls back to matching the words. Every phone on a repo sees those refs, so the browser prefixes its refs with a random tag (`Ports.tag`). `src/lib/testdata/fold.json` is a copy of the bridge's `internal/pwabridge/testdata/fold.json`: both sides run the same cases. When the bridge changes either, copy the fixture across unchanged (Prettier leaves it alone, so `cmp` can check it) and make the tests pass here too.
 

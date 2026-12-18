@@ -217,6 +217,9 @@ const steps: Readonly<Record<Event['kind'], Step>> = {
 	task: (folded, event) => (event.task === undefined ? folded : track(folded, event.task)),
 	driver: (folded, event) =>
 		event.driving === undefined ? folded : withSnap(folded, { driving: event.driving }),
+	// The whole set comes each time, so a field the engine can no longer read goes.
+	settings: (folded, event) =>
+		event.settings === undefined ? folded : withSnap(folded, { settings: event.settings }),
 };
 
 /** Applies one event, and moves the conversation's seq to it. */

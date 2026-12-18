@@ -26,9 +26,19 @@ const connect = (handlers: LinkHandlers): Link => {
 	};
 };
 
+/**
+ * A few random bytes that make this page's refs its own. getRandomValues,
+ * unlike randomUUID, also works on a plain-http dev server.
+ */
+const randomTag = (): string =>
+	Array.from(crypto.getRandomValues(new Uint8Array(4)), (byte) =>
+		byte.toString(16).padStart(2, '0')
+	).join('');
+
 /** The session's ports in a browser: a real WebSocket, timers and local storage. */
 export const browserPorts: Ports = {
 	connect,
+	tag: randomTag(),
 	setTimer,
 	remembered: () => {
 		try {

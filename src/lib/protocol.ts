@@ -9,6 +9,12 @@ export const PROTOCOL_VERSION = 1;
 
 export type SubmitMode = 'send' | 'steer' | 'queue';
 
+/** The effort ladder, lowest first; `auto` lets the model decide. */
+export const EFFORTS = ['auto', 'low', 'medium', 'high', 'xhigh', 'max'] as const;
+
+/** How a consent question (kind `consent`) is answered with `approval.respond`. */
+export type Decision = 'allow' | 'deny' | 'always_allow';
+
 /** One frame from the app. Only the fields its `type` uses are read. */
 export type Action =
 	| Readonly<{
@@ -32,7 +38,21 @@ export type Action =
 			kind: string;
 			key: string;
 	  }>
+	| Readonly<{
+			type: 'approval.respond';
+			ref?: string | undefined;
+			approval_id: number;
+			decision: Decision;
+	  }>
 	| Readonly<{ type: 'keyboard.take'; ref?: string }>
+	| Readonly<{ type: 'settings.effort'; ref?: string | undefined; effort: string }>
+	| Readonly<{ type: 'settings.model'; ref?: string | undefined; model: string }>
+	/** Answered with a `rewind.points` frame, not an ack. */
+	| Readonly<{ type: 'rewind.list'; ref?: string }>
+	/** A point's index; afterwards the bridge starts a new epoch and sends `resync`. */
+	| Readonly<{ type: 'rewind.to'; ref?: string | undefined; index: number }>
+	/** A leading `solo` runs it on one worker. */
+	| Readonly<{ type: 'task.start'; ref?: string | undefined; brief: string }>
 	| Readonly<{ type: 'ping'; ref?: string }>;
 
 /** A workspace the bridge will open. */
@@ -76,6 +96,26 @@ export interface Question {
 	readonly options: readonly Option[] | null;
 }
 
+/**
+ * What the quick-action chips show. `model` or `effort` is left out when the
+ * engine cannot say; `effort` is the rung the next turn will use, which a
+ * level set on the model itself can outrank.
+ */
+export interface Settings {
+	readonly model?: string | undefined;
+	readonly effort?: string | undefined;
+	readonly effort_supported: boolean;
+}
+
+/** A message the conversation can be cut back to, dropping it and all after it. */
+export interface RewindPoint {
+	readonly index: number;
+	/** The message's first line, clipped for a list row. */
+	readonly label: string;
+	/** The whole message, for the composer; left out when it is too long. */
+	readonly said?: string | undefined;
+}
+
 /** A background worker's state. */
 export interface Task {
 	readonly id: number;
@@ -96,6 +136,8 @@ export interface Snapshot {
 	readonly tasks: readonly Task[];
 	readonly running: boolean;
 	readonly driving: boolean;
+	/** Absent when the engine could not say. */
+	readonly settings?: Settings | undefined;
 	/** Older history was left out to keep the frame small. */
 	readonly truncated?: boolean | undefined;
 }
@@ -115,12 +157,15 @@ type EventKind =
 	| 'question'
 	| 'question_closed'
 	| 'task'
-	| 'driver';
+	| 'driver'
+	| 'settings';
 
 /** One thing that happened. `seq` is per repo and strictly increasing. */
 export interface Event {
 	readonly seq: number;
 	readonly kind: EventKind;
+	/** On a `said`: the ref of the `turn.submit` that produced it. The fold ignores it. */
+	readonly ref?: string | undefined;
 	readonly turn?: number | undefined;
 	readonly text?: string | undefined;
 	readonly tool?: string | undefined;
@@ -135,11 +180,24 @@ export interface Event {
 	readonly question_id?: number | undefined;
 	readonly task?: Task | undefined;
 	readonly driving?: boolean | undefined;
+	/** On a `settings` event: the whole set, replacing the snapshot's. */
+	readonly settings?: Settings | undefined;
 }
 
-/** Error codes. The app reattaches on `resync` and `engine_stopped`. */
+/**
+ * Error codes. The app reattaches on `resync` and `engine_stopped`.
+ * `unsupported` is an action this engine has no door for (an effort rung on a
+ * model with no dial); `busy` is one refused while a turn runs.
+ */
 type ErrorCode =
-	'bad_request' | 'not_attached' | 'not_offered' | 'failed' | 'resync' | 'engine_stopped';
+	| 'bad_request'
+	| 'not_attached'
+	| 'not_offered'
+	| 'failed'
+	| 'resync'
+	| 'engine_stopped'
+	| 'unsupported'
+	| 'busy';
 
 /** One frame from the bridge. */
 export type Frame =
@@ -157,6 +215,13 @@ export type Frame =
 	  }>
 	| Readonly<{ type: 'event'; repo?: string; event: Event }>
 	| Readonly<{ type: 'ack'; ref?: string; repo?: string }>
+	/** Answers `rewind.list`: oldest first, at most the newest 50. */
+	| Readonly<{
+			type: 'rewind.points';
+			ref?: string | undefined;
+			repo?: string | undefined;
+			points: readonly RewindPoint[];
+	  }>
 	| Readonly<{
 			type: 'error';
 			ref?: string | undefined;
