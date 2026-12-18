@@ -17,6 +17,8 @@ interface ComposerProps {
 	readonly online: boolean;
 	readonly running: boolean;
 	readonly driving: boolean;
+	/** A rewind went through and the conversation it left has not come back yet. */
+	readonly rewound: boolean;
 	/** The draft lives with the app, so a rewind can put a message back in it. */
 	readonly draft: string;
 	readonly onDraft: Dispatch<SetStateAction<string>>;
@@ -28,6 +30,18 @@ interface ComposerProps {
 	/** A slash command that needs its sheet, with where focus goes back to. */
 	readonly onOpen: (name: SheetName, from: HTMLElement | null) => void;
 }
+
+/** What the screen reader hears about the command list as it opens or changes. */
+const hintFor = (count: number): string =>
+	count === 0 ? '' : `${String(count)} command${count === 1 ? '' : 's'}. Press Down to choose.`;
+
+/** What the box says while it is empty. */
+const placeholderFor = (online: boolean, rewound: boolean): string => {
+	if (online) {
+		return 'Ask codeaf, or type / for commands…';
+	}
+	return rewound ? 'Catching up after the rewind…' : 'Waiting for your workstation…';
+};
 
 const button = 'min-h-11 rounded-lg px-4 font-medium disabled:opacity-40 active:opacity-80';
 
@@ -42,6 +56,7 @@ export const Composer = ({
 	online,
 	running,
 	driving,
+	rewound,
 	draft,
 	onDraft,
 	onSubmit,
@@ -137,23 +152,27 @@ export const Composer = ({
 			<label className="sr-only" htmlFor="composer">
 				Message
 			</label>
+			{/* The box stays a plain text box; this says when the command list opens or changes. */}
+			<p className="sr-only" id="slash-hint" role="status">
+				{hintFor(commands.length)}
+			</p>
 			<textarea
-				aria-autocomplete="list"
 				aria-controls={listing ? 'slash-commands' : undefined}
-				aria-expanded={listing}
+				aria-describedby="slash-hint"
 				className="max-h-40 min-h-11 resize-none rounded-lg bg-slate-900 px-3 py-2 text-base"
 				enterKeyHint="enter"
 				id="composer"
-				placeholder={
-					online ? 'Ask codeaf, or type / for commands…' : 'Waiting for your workstation…'
-				}
+				placeholder={placeholderFor(online, rewound)}
 				ref={box}
-				// A box with a list of commands that opens as "/" is typed, so it says whether it is open.
-				role="combobox"
 				rows={2}
 				value={draft}
 				onChange={(change) => {
-					onDraft(change.target.value);
+					const typed = change.target.value;
+					// A list closed with Escape opens again once the draft moves on from it.
+					if (typed !== dismissed) {
+						setDismissed(undefined);
+					}
+					onDraft(typed);
 				}}
 				onKeyDown={(key) => {
 					// Down from the box moves into the command list, the way a menu opens.

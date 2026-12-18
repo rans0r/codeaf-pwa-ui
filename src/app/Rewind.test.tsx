@@ -88,8 +88,12 @@ describe('the rewind sheet', () => {
 		// Until the rewound conversation arrives there is nothing to send to, and the
 		// chip that opened the sheet is disabled, so focus goes to the composer.
 		expect(opener).toBeDisabled();
-		expect(composer()).toHaveFocus();
+		// Focus comes back as the sheet's effects are cleaned up, which can land just after it is gone.
+		await waitFor(() => {
+			expect(composer()).toHaveFocus();
+		});
 		expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled();
+		expect(composer()).toHaveAttribute('placeholder', 'Catching up after the rewind…');
 		act(() => {
 			b.say({ type: 'error', repo: '/w/beta', code: 'resync', message: 'rewound' });
 		});
@@ -104,6 +108,7 @@ describe('the rewind sheet', () => {
 		});
 		expect(screen.getByRole('button', { name: 'Send' })).toBeEnabled();
 		expect(opener).toBeEnabled();
+		expect(composer()).toHaveAttribute('placeholder', 'Ask codeaf, or type / for commands…');
 	});
 
 	it('says why it could not load, and tries again', async () => {
@@ -217,7 +222,25 @@ describe('the rewind sheet', () => {
 		expect(composer()).toHaveValue('');
 	});
 
-	it('leaves the draft alone when the sheet was closed before the rewind ended', async () => {
+	const notice = () => screen.queryByRole('region', { name: /You went back to this message/ });
+
+	it('puts the message back even when the sheet was closed before the rewind ended', async () => {
+		const b = attached();
+		const sheet = await opened(b);
+		fireEvent.click(row(sheet, 'and the docs'));
+		fireEvent.click(within(sheet).getByRole('button', { name: 'Rewind' }));
+		fireEvent.keyDown(document, { key: 'Escape' });
+		expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+		act(() => {
+			b.say({ type: 'ack', ref: 'r3' });
+		});
+		await waitFor(() => {
+			expect(composer()).toHaveValue('and the docs\nplease');
+		});
+		expect(notice()).not.toBeInTheDocument();
+	});
+
+	it('keeps a draft written after the sheet closed, and shows the message above the composer', async () => {
 		const b = attached();
 		const opener = chip(/^Rewind/);
 		const sheet = await opened(b);
@@ -231,11 +254,80 @@ describe('the rewind sheet', () => {
 		act(() => {
 			b.say({ type: 'ack', ref: 'r3' });
 		});
-		await waitFor(() => {
-			expect(b.session.state().rewound).toBe(true);
-		});
+		const shown = await screen.findByRole('region', { name: /You went back to this message/ });
+		expect(within(shown).getByText(/and the docs\s+please/)).toBeInTheDocument();
+		expect(within(shown).queryByText('(shortened)')).not.toBeInTheDocument();
 		expect(composer()).toHaveValue('something new');
+		// The sheet open now is another one, and stays open.
 		expect(screen.getByRole('dialog', { name: 'Start a task' })).toBeInTheDocument();
+		fireEvent.keyDown(document, { key: 'Escape' });
+		fireEvent.click(within(shown).getByRole('button', { name: 'Use it' }));
+		expect(composer()).toHaveValue('and the docs\nplease');
+		expect(composer()).toHaveFocus();
+		expect(notice()).not.toBeInTheDocument();
+	});
+
+	it('shows a message too long to come back by its shortened label, and can be dismissed', async () => {
+		const b = attached();
+		const sheet = await opened(b, [{ index: 2, label: 'a long paste…' }]);
+		fireEvent.click(row(sheet, 'a long paste…'));
+		fireEvent.click(within(sheet).getByRole('button', { name: 'Rewind' }));
+		fireEvent.keyDown(document, { key: 'Escape' });
+		fireEvent.change(composer(), { target: { value: 'something new' } });
+		act(() => {
+			b.say({ type: 'ack', ref: 'r3' });
+		});
+		const shown = await screen.findByRole('region', { name: /You went back to this message/ });
+		expect(within(shown).getByText('a long paste…')).toBeInTheDocument();
+		expect(within(shown).getByText('(shortened)')).toBeInTheDocument();
+		expect(within(shown).queryByRole('button', { name: 'Use it' })).not.toBeInTheDocument();
+		fireEvent.click(within(shown).getByRole('button', { name: 'Dismiss' }));
+		expect(notice()).not.toBeInTheDocument();
+		expect(composer()).toHaveValue('something new');
+	});
+
+	it('shows the shortened label in the sheet when a long message is kept out of the draft', async () => {
+		const b = attached();
+		const sheet = await opened(b, [{ index: 2, label: 'a long paste…' }]);
+		fireEvent.click(row(sheet, 'a long paste…'));
+		fireEvent.click(within(sheet).getByRole('button', { name: 'Rewind' }));
+		fireEvent.change(composer(), { target: { value: 'typed meanwhile' } });
+		act(() => {
+			b.say({ type: 'ack', ref: 'r3' });
+		});
+		await within(sheet).findByText(/Your draft changed in the meantime/);
+		expect(
+			within(sheet).getByText('a long paste…', { selector: 'blockquote' })
+		).toBeInTheDocument();
+		expect(within(sheet).getByText('(shortened)')).toBeInTheDocument();
+		expect(notice()).not.toBeInTheDocument();
+	});
+
+	it('reads a list that failed while offline again when the link comes back', async () => {
+		const b = attached();
+		fireEvent.click(chip(/^Rewind/));
+		const sheet = screen.getByRole('dialog', { name: 'Rewind' });
+		act(() => {
+			b.last().handlers.close();
+		});
+		expect(await within(sheet).findByRole('alert')).toHaveTextContent(/dropped/);
+		act(() => {
+			b.advance(500);
+			b.say(hello);
+		});
+		// Attach picks up the same epoch; the list is asked for again after it.
+		await waitFor(() => {
+			expect(b.sent().at(-1)).toMatchObject({ type: 'rewind.list' });
+		});
+		expect(b.sent()[0]).toMatchObject({ type: 'session.attach', epoch: 'e1' });
+		const asked = b.sent().at(-1) as Readonly<{ ref: string }>;
+		act(() => {
+			b.say({ type: 'rewind.points', ref: asked.ref, points });
+		});
+		expect(
+			await within(sheet).findByRole('list', { name: 'Messages, newest first' })
+		).toBeInTheDocument();
+		expect(within(sheet).queryByRole('alert')).not.toBeInTheDocument();
 	});
 
 	it('keeps a draft written while the rewind ran, and shows the message instead', async () => {

@@ -164,6 +164,8 @@ interface QuickSheetProps {
 	readonly settings: Settings | undefined;
 	readonly epoch: string | undefined;
 	readonly running: boolean;
+	/** The link to the workstation is up; coming back up reads the rewind list again. */
+	readonly online: boolean;
 	readonly draft: string;
 	/** Whether the sheet opened as `id` is still the one open. */
 	readonly isOpen: (id: number) => boolean;
@@ -175,11 +177,14 @@ interface QuickSheetProps {
 	 * the draft is no longer `before` and not empty. False says it was kept.
 	 */
 	readonly onRewound: (point: RewindPoint, before: string) => boolean;
+	/** A rewind went through after its sheet closed, and the draft was kept: show the point elsewhere. */
+	readonly onKept: (point: RewindPoint) => void;
 }
 
 /**
- * The open quick-action sheet. What an action does when it ends (closing,
- * refilling the composer) happens only while this same sheet is still open.
+ * The open quick-action sheet. Closing when an action ends happens only while
+ * this same sheet is still open; a rewind's message goes back to the composer
+ * either way, since the refill keeps a draft that changed.
  */
 export const QuickSheet = ({
 	open,
@@ -187,11 +192,13 @@ export const QuickSheet = ({
 	settings,
 	epoch,
 	running,
+	online,
 	draft,
 	isOpen,
 	onClose,
 	onReload,
 	onRewound,
+	onKept,
 }: QuickSheetProps) => {
 	const { id } = open;
 	const done = (): void => {
@@ -211,15 +218,17 @@ export const QuickSheet = ({
 					draft={draft}
 					epoch={epoch}
 					load={open.load}
+					online={online}
 					points={open.points}
 					running={running}
 					onDone={(point, before) => {
-						if (!isOpen(id)) {
-							return true;
-						}
 						const placed = onRewound(point, before);
-						if (placed) {
+						const showing = isOpen(id);
+						if (placed && showing) {
 							done();
+						}
+						if (!placed && !showing) {
+							onKept(point);
 						}
 						return placed;
 					}}

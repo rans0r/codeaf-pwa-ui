@@ -3,6 +3,7 @@ import { type Dispatch, type SetStateAction, useRef, useState } from 'react';
 import { Composer } from '@/components/Composer';
 import { Conversation } from '@/components/Conversation';
 import { Header } from '@/components/Header';
+import { KeptNotice } from '@/components/KeptNotice';
 import { Questions } from '@/components/Questions';
 import { QuickActions } from '@/components/QuickActions';
 import { QuickSheet } from '@/components/sheets/Sheets';
@@ -10,6 +11,7 @@ import { useSheet } from '@/components/sheets/useSheet';
 import { wakeOnReturn } from '@/lib/browser';
 import type { ArgCommand } from '@/lib/commands';
 import { useSubscription } from '@/lib/effects';
+import type { RewindPoint } from '@/lib/protocol';
 import type { Session } from '@/lib/session';
 import { useSessionState } from '@/lib/useSession';
 
@@ -61,6 +63,8 @@ export const App = ({ session }: AppProps) => {
 	const state = useSessionState(session);
 	const { draft, changeDraft, refill } = useDraft();
 	const sheet = useSheet(session.rewindPoints);
+	/** A message rewound to after its sheet closed, kept out of a draft that changed. */
+	const [kept, setKept] = useState<RewindPoint>();
 	useSubscription(() => wakeOnReturn(session), session);
 	const snap = state.folded?.snap;
 	// After a rewind, nothing is sent until the conversation it left comes back.
@@ -101,11 +105,23 @@ export const App = ({ session }: AppProps) => {
 				onRespond={session.respond}
 			/>
 			<div className="border-t border-slate-800">
+				<KeptNotice
+					point={kept}
+					onDismiss={() => {
+						setKept(undefined);
+					}}
+					onUse={(said) => {
+						changeDraft(said);
+						setKept(undefined);
+						document.getElementById('composer')?.focus();
+					}}
+				/>
 				<QuickActions online={online} settings={snap?.settings} onOpen={sheet.show} />
 				<Composer
 					draft={draft}
 					driving={snap?.driving ?? true}
 					online={online}
+					rewound={state.rewound}
 					running={running}
 					onCommand={(name, arg) => runner(session, name, arg)}
 					onDraft={changeDraft}
@@ -121,11 +137,13 @@ export const App = ({ session }: AppProps) => {
 					epoch={snap?.epoch}
 					isOpen={sheet.isOpen}
 					key={sheet.open.id}
+					online={state.status === 'online'}
 					open={sheet.open}
 					running={running}
 					session={session}
 					settings={snap?.settings}
 					onClose={sheet.close}
+					onKept={setKept}
 					onReload={sheet.reload}
 					onRewound={(point, before) => refill(point.said, before)}
 				/>

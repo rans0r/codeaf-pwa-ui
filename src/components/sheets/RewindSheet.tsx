@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react';
 
+import { KeptQuote } from '@/components/KeptNotice';
 import { messageOf, useAction } from '@/components/useAction';
 import { useSubscription } from '@/lib/effects';
 import type { RewindPoint } from '@/lib/protocol';
@@ -31,6 +32,8 @@ interface RewindSheetProps {
 	readonly epoch: string | undefined;
 	/** A turn is running; the bridge refuses a rewind until it ends. */
 	readonly running: boolean;
+	/** The link to the workstation is up; a list that failed while it was down is read again. */
+	readonly online: boolean;
 	/** The composer's draft, read when Rewind is pressed. */
 	readonly draft: string;
 	readonly onReload: () => void;
@@ -137,22 +140,27 @@ const List = ({
 		</ul>
 	);
 
+/** What the list's freshness depends on. */
+type Freshness = Readonly<{ epoch: string | undefined; running: boolean; online: boolean }>;
+
 /**
  * Reads the list again when it may be out of date: the conversation moved to
- * a new epoch (a rewind from anywhere), or a turn ended and added a message.
+ * a new epoch (a rewind from anywhere), a turn ended and added a message, or
+ * the link came back (a reconnect that replays the same epoch included).
  */
-const useFresh = (epoch: string | undefined, running: boolean, onReload: () => void): void => {
-	const seen = useRef({ epoch, running });
+const useFresh = (now: Freshness, onReload: () => void): void => {
+	const seen = useRef(now);
+	const { epoch, running, online } = now;
 	useSubscription(
 		() => {
 			const was = seen.current;
-			seen.current = { epoch, running };
-			if (was.epoch !== epoch || (was.running && !running)) {
+			seen.current = now;
+			if (was.epoch !== epoch || (was.running && !running) || (!was.online && online)) {
 				onReload();
 			}
 			return noop;
 		},
-		`${epoch ?? ''} ${String(running)}`
+		`${epoch ?? ''} ${String(running)} ${String(online)}`
 	);
 };
 
@@ -165,6 +173,7 @@ export const RewindSheet = ({
 	load,
 	epoch,
 	running,
+	online,
 	draft,
 	onReload,
 	onRewind,
@@ -175,8 +184,8 @@ export const RewindSheet = ({
 	/** Why the list was read again: the chosen point is gone. */
 	const [stale, setStale] = useState<string>();
 	/** The words of a rewind that went through after the draft changed, so the draft was kept. */
-	const [kept, setKept] = useState<string>();
-	useFresh(epoch, running, onReload);
+	const [kept, setKept] = useState<RewindPoint>();
+	useFresh({ epoch, running, online }, onReload);
 
 	const point = chosen?.load === load ? chosen.value : undefined;
 	if (point !== undefined) {
@@ -191,7 +200,7 @@ export const RewindSheet = ({
 				}}
 				onDone={(done, before) => {
 					if (!onDone(done, before)) {
-						setKept(done.said ?? '');
+						setKept(done);
 						setChosen(undefined);
 					}
 				}}
@@ -216,9 +225,7 @@ export const RewindSheet = ({
 						Rewound. Your draft changed in the meantime, so it was left as it is. The
 						message you went back to:
 					</p>
-					<blockquote className="max-h-40 overflow-y-auto rounded-lg bg-slate-950 px-3 py-2 text-sm whitespace-pre-wrap text-slate-300">
-						{kept}
-					</blockquote>
+					<KeptQuote point={kept} />
 				</div>
 			)}
 			<p className="text-sm text-slate-400">

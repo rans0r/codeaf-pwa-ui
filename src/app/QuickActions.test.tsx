@@ -95,7 +95,10 @@ describe('quick-action chips', () => {
 		await waitFor(() => {
 			expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
 		});
-		expect(opener).toHaveFocus();
+		// Focus comes back as the sheet's effects are cleaned up, which can land just after it is gone.
+		await waitFor(() => {
+			expect(opener).toHaveFocus();
+		});
 	});
 
 	it('leaves the sheet open now alone when an earlier one is answered', async () => {
@@ -218,12 +221,48 @@ describe('slash commands', () => {
 		expect(screen.getByLabelText('Message', { selector: 'textarea' })).toHaveFocus();
 	});
 
+	it('stays a plain text box and says in a live region when the list opens', () => {
+		attached();
+		const box = screen.getByRole('textbox', { name: 'Message' });
+		expect(box).not.toHaveAttribute('role');
+		expect(box).not.toHaveAttribute('aria-expanded');
+		expect(box).not.toHaveAttribute('aria-autocomplete');
+		const hint = document.getElementById('slash-hint') as HTMLElement;
+		expect(hint).toHaveAttribute('role', 'status');
+		expect(box).toHaveAccessibleDescription('');
+		expect(hint).toHaveTextContent(/^$/);
+		type('/');
+		expect(hint).toHaveTextContent('5 commands. Press Down to choose.');
+		expect(box).toHaveAccessibleDescription('5 commands. Press Down to choose.');
+		type('/RE');
+		expect(hint).toHaveTextContent('1 command. Press Down to choose.');
+		type('/effort high');
+		expect(hint).toHaveTextContent(/^$/);
+		type('/');
+		fireEvent.keyDown(box, { key: 'Escape' });
+		expect(hint).toHaveTextContent(/^$/);
+		// The list still has a name and is made of buttons.
+		type('/m');
+		expect(within(drawer() as HTMLElement).getAllByRole('button')).toHaveLength(1);
+	});
+
+	it('opens the list again when the same text is typed after Escape', () => {
+		attached();
+		const box = screen.getByLabelText('Message');
+		type('/');
+		fireEvent.keyDown(box, { key: 'Escape' });
+		expect(drawer()).not.toBeInTheDocument();
+		type('');
+		type('/');
+		expect(drawer()).toBeInTheDocument();
+	});
+
 	it('moves through the list with the arrow keys and closes it with Escape', () => {
 		attached();
 		const box = screen.getByLabelText('Message');
-		expect(box).toHaveAttribute('aria-expanded', 'false');
+		const hint = document.getElementById('slash-hint') as HTMLElement;
 		type('/');
-		expect(box).toHaveAttribute('aria-expanded', 'true');
+		expect(hint).toHaveTextContent('5 commands');
 		expect(box).toHaveAttribute('aria-controls', 'slash-commands');
 		fireEvent.keyDown(box, { key: 'ArrowDown' });
 		const rows = within(drawer() as HTMLElement).getAllByRole('button');
@@ -243,7 +282,7 @@ describe('slash commands', () => {
 		fireEvent.keyDown(rows[0] as HTMLElement, { key: 'Escape' });
 		expect(box).toHaveFocus();
 		expect(drawer()).not.toBeInTheDocument();
-		expect(box).toHaveAttribute('aria-expanded', 'false');
+		expect(hint).toHaveTextContent(/^$/);
 		// It stays closed until the draft changes.
 		fireEvent.keyDown(box, { key: 'ArrowDown' });
 		expect(box).toHaveFocus();
